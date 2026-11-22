@@ -33,8 +33,8 @@
 
 - **C99**：`gcc -std=c99 -pedantic-errors -Wall -Wextra` 零错误；不依赖 GNU 扩展。
 - **无外部依赖**：只用标准库和少量 POSIX 接口（见"兼容性"）。
-- **INI**：读文件 / 从内存解析 / 写出（`FILE*`、`fd`、内存三选一）/ 增删改查；section 与 pair 都保持**有序**，查找走二分。
-- **TOML**：表、数组表（`[[x]]`）、数组（可嵌套）、基本/字面量/多行字符串、整数、浮点、布尔、日期时间；查找同样走二分。
+- **INI**：读文件 / 从内存解析 / 写出（`FILE*`、`fd`、内存三选一）/ 增删改查；section 与 pair 都保持**有序**，查找走二分；`ini_find` 支持完整键名（`"a.b"`、`"a.b.c"`）。
+- **TOML**：嵌套表、数组表（`[[x]]`）、数组（可嵌套）、基本/字面量/多行字符串、整数、浮点、布尔、日期时间；`toml_find` 按完整键名（`"a.b.c"`）逐级查找，走二分。
 - **工具**：`confc_find_path`（支持 `~`、`~user`、`$VAR`、`${VAR}`）、转义解析（含 `\uXXXX` / `\UXXXXXXXX`）、字符串→整数/浮点/日期（宽松 / 严格两种模式）。
 
 ### INI
@@ -43,6 +43,9 @@
 ini_t ini=ini_load("config.ini");
 const char *host=ini_lookup(&ini,"server","host");
 printf("host = %s\n",host?host:"(未设置)");
+
+/* 或者用完整键名：section + 键，如 "server.host"、"a.b.c"（[a.b] 里的 c） */
+host=ini_find(&ini,"server.host");
 
 /* 改一个键（key/value 会被拷贝） */
 ini_pair_t pair={.key="port",.value="9090"};
@@ -67,6 +70,7 @@ typedef struct { size_t section_size; ini_section_t *sections; } ini_t;
 | `ini_write` / `ini_write_fd` / `ini_write_to_memory` | 写到 `FILE*` / `fd` / 新分配的内存（调用者 `free`） |
 | `ini_add_section` / `ini_add_pair` | 加 section / 键值（名字与值都会被拷贝） |
 | `ini_del_section` / `ini_del_pair` / `ini_del_pair_from_section` | 删除 |
+| `ini_find` | 按完整键名查找：`"section.key"`，从最后一个 `.` 向前试拆（section 名可带 `.`），都不命中再回退根层按整个 key 找 |
 | `ini_lookup` / `ini_lookup_section` / `ini_lookup_from_section` | 查找 |
 
 > 注意：`ini_add_section` 返回的是 `file->sections` 里的指针，之后再添加 section 可能因为 `realloc` 失效，请重新查找。
@@ -76,31 +80,28 @@ typedef struct { size_t section_size; ini_section_t *sections; } ini_t;
 ```c
 toml_t f=toml_load("config.toml");
 
-/* 根层的键放在名字为 "" 的表里，table 传 NULL 即可 */
-toml_type_t *v=toml_lookup(&f,NULL,0,"title");
+/* 根本身就是一张表，顶层的键直接在 f.pairs 里。
+   find 的 key 是完整键名，'.' 分隔，逐级深入嵌套的表 */
+toml_type_t *v=toml_find(&f,"title");
 if(v!=NULL&&*v==TOML_STRING){
-    printf("title = %s\n",((toml_string_t *)v)->str);
+    printf("title = %s\n",toml_take_string(v));
 }
 
-/* 表：toml_lookup(文件, "表名", 数组表的第几个元素, "键") */
-v=toml_lookup(&f,"server",0,"port");
+/* [server] 里的 port */
+v=toml_find(&f,"server.port");
 if(v!=NULL&&*v==TOML_INTEGER){
-    printf("port = %ld\n",((toml_integer_t *)v)->v);
+    printf("port = %ld\n",toml_take_integer(v));
 }
 
-/* 数组 */
-v=toml_lookup(&f,"server",0,"tags");
-if(v!=NULL&&*v==TOML_ARRAY){
-    toml_array_t *arr=(toml_array_t *)v;
-    for(size_t i=0;i<arr->size;i++){
-        if(*arr->items[i]==TOML_STRING){
-            printf("tag: %s\n",((toml_string_t *)arr->items[i])->str);
-        }
-    }
-}
+/* 数组：这一级用十进制下标 */
+v=toml_find(&f,"server.tags.0");
 
-/* 数组表：[[jobs]] 的第 0 个元素 */
-v=toml_lookup(&f,"jobs",0,"cmd");
+/* 数组表：[[jobs]] 的第 0 个元素里的 cmd */
+v=toml_find(&f,"jobs.0.cmd");
+
+/* 也可以先取子表，再在子表上 find（toml_t 就是 toml_table_t） */
+toml_table_t *server=(toml_table_t *)toml_lookup_table(&f,"server");
+long port=toml_take_integer(toml_find(server,"port"));
 
 toml_unload(&f);
 ```
@@ -119,40 +120,47 @@ typedef struct { toml_type_t tp; double v; } toml_float_t;
 typedef struct { toml_type_t tp; int v; } toml_boolean_t;
 typedef struct { toml_type_t tp; unsigned long time; long offset; } toml_datetime_t;
 typedef struct { toml_type_t tp; toml_type_t **items; size_t size; } toml_array_t;
-typedef struct { toml_type_t tp; const char *name; toml_pair_t *pairs; size_t size; } toml_table_t;
+typedef struct { toml_type_t tp; toml_pair_t *pairs; size_t size; } toml_table_t;
+typedef toml_table_t toml_t;   /* 根就是一张表 */
 ```
 
 `toml_datetime_t.time` 是 Unix 时间戳（秒），`offset` 是相对 UTC 的偏移（秒，东为正）。
+
+表没有名字字段：子表由父表 pair 的键标识，`[a.b]` 建成根 → `a` → `b` 的嵌套表。数组表（`[[x]]`）也是 `toml_array_t`，只是 `tp=TOML_ARRAY_OF_TABLES`，`items` 里每个元素都是 `TOML_TABLE`。
 
 | 函数 | 说明 |
 |---|---|
 | `toml_load` / `toml_load_from_memory` | 读文件 / 从内存解析 |
 | `toml_unload` | 递归释放 |
-| `toml_add_table` / `toml_add_pair` | 手动建树（key 会被拷贝） |
-| `toml_lookup` | `(文件, 表名, 数组表下标, 键)`，表名传 `NULL`/`""` 表示根层的键 |
-| `toml_lookup_table` | 按名字取根上的表（或数组表） |
-| `toml_lookup_from_table` / `toml_lookup_from_array_of_tables` | 从已有的表 / 数组表元素里取键 |
+| `toml_add_pair` | 往表里加键值（key 会被拷贝，value 的所有权交给表；value 可以是子表/数组，手动建树只用它） |
+| `toml_find` | 按完整键名查找（`"a.b.c"`）；当前节点是数组/数组表时这一级用十进制下标（`"jobs.0.cmd"`）；路径终点是表时返回表本身；任何子表都可以当根用 |
+| `toml_lookup_table` | 取表下名字为 name 的子表（`TOML_TABLE` 或 `TOML_ARRAY_OF_TABLES`），不是表返回 `NULL` |
+| `toml_take_string` / `toml_take_integer` / `toml_take_float` / `toml_take_boolean` | 类型匹配时取出对应的值，不匹配（或传 `NULL`）返回 `NULL` / `0` / `0.0` / `-1`；字符串仍归树所有，不要 `free` |
 
 #### 支持范围
 
-- 表头 `[a]`、`[[a]]`、带引号的表名 `["a b"]`、点号表头 `[a.b]`（按**一层**处理，名字就是 `a.b`）；
-- 键：裸键、带引号的键、dotted key（`a.b = 1`，表名取最后一个点之前的部分，如 `a.b`）；
-- 值：字符串（`"..."`、`'...'`、`"""..."""`、`'''...'''`）、整数（含 `0x`/`0o`/`0b`、`_` 分隔）、浮点（含 `inf`/`nan`）、布尔、日期时间（`1979-05-27`、`1979-05-27T07:32:00Z`、带 `±HH:MM`、可带小数秒）、数组（元素可以是任意类型，可嵌套）。
+- 表头 `[a]`、`[[a]]`、带引号的表名 `["a b"]`、点号表头 `[a.b]`（按段建成**真正的嵌套表**）；`[a.b]` 跟在 `[[a]]` 后面会嵌进最后一个元素；
+- 键：裸键、带引号的键、dotted key（`a.b = 1` 在**当前表**里逐层建子表；引号段里的 `.` 属于段本身，如 `"a.b" = 1` 是一个带点的键）；
+- 值：字符串（`"..."`、`'...'`、`"""..."""`、`'''...'''`，含行尾反斜杠续行）、整数（含 `0x`/`0o`/`0b`、`_` 分隔）、浮点（含 `inf`/`nan`）、布尔、日期时间（`1979-05-27`、`1979-05-27T07:32:00Z`、带 `±HH:MM`、可带小数秒）、数组（元素可以是任意类型，可嵌套，元素间可以有注释）。
 
 #### 已知限制
 
 - **内联表** `{ key = value }` 还不支持（`pyproject.toml`、`Cargo.toml` 里常见）。
-- `[a.b]` 风格的子表不会嵌进上一层的 `[[a]]` 元素里，而是作为根上的扁平表 `a.b`（udev 键表的 `[protocols.scancodes]` 就是这种）。
 - 本地时间 `07:32:00` 不支持。
-- 表里的 dotted key 会建到根上（`[sec]` 里写 `x.y = 1` 得到根上的表 `x.y`，而不是 `sec.x.y`）。
-- 同名表/键重复出现时按"后写覆盖"处理，会打一条 `confc_log_err`。
+- 键名本身带 `.`（引号键/引号表名，如 `["a.b"]`）时，`toml_find` 的点号路径会把它拆开而无法定位，需要用 `toml_lookup_table` 或手动遍历 `pairs`。
+- 同名表/键重复出现时比标准宽松：重复表头**合并**进已有表，重复键按"后写覆盖"处理，会打一条 `confc_log_err`。
 
 ### 工具函数
 
 ```c
-char *ls=confc_find_path(getenv("PATH"),"ls");   /* 支持 ~ ~user $VAR ${VAR} */
+char *ls=confc_find_path(getenv("PATH"),"ls");   /* 只要求可读；支持 ~ ~user $VAR ${VAR} */
 printf("%s\n",ls);
 free(ls);
+
+/* 要按类型/权限筛选时用 ex 版本：S_IFREG 只要普通文件，0 表示不检查 */
+char *start=NULL;
+char *run=confc_ex_find_path(getenv("PATH"),"ls",&start,S_IFREG);
+free(run);
 
 long v=confc_str_to_int("0x1f");                 /* 宽松模式，C 规则 */
 long t=confc_ex_str_to_int("1_000",&n,&err,1);   /* 严格模式，TOML 规则 */
@@ -186,7 +194,7 @@ gcc -std=c99 -pedantic-errors -Wall -Wextra -I. -o t t.c
 gcc -std=c99 -fsanitize=address,undefined -g -I. -o t t.c && ./t
 ```
 
-开发时用 Python 的 `tomllib` 做过对照：把解析结果拍平成 `路径<TAB>值` 和 `tomllib` 逐行 diff，本机上两千多个真实 `.toml`（各种配置、udev 键表、Cargo/pyproject 等）里，除上面列出的"内联表""数组表嵌套表头"两类外都能对上。
+开发时用 Python 的 `tomllib` 做过对照：把解析结果拍平成 `路径<TAB>值` 和 `tomllib` 逐行 diff，本机上九百多个真实 `.toml`（各种配置、REUSE、Cargo 等）里，除上面列出的"内联表""本地时间"两类外都能对上。
 
 ## 许可
 

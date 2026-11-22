@@ -12,27 +12,33 @@ typedef long ssize_t;
 
 
 /**
- * @brief 在以 ':' 分隔的 path 中查找可执行的 target。
+ * @brief 在以 ':' 分隔的 path 中查找可读的 target。
  *
- * 每个路径项支持 ~、~用户名、$VAR_NAME 和 ${VAR} 展开；命中条件是普通文件
- * 且对当前用户可执行。
+ * 每个路径项支持 ~、~用户名、$VAR_NAME 和 ${VAR} 展开；命中条件只是对当前
+ * 用户可读（access(...,R_OK)），不判断文件类型；要按类型/权限筛选请用
+ * confc_ex_find_path。
  *
  * @param[in] path   ':' 分隔的目录列表
- * @param[in] target 要查找的可执行文件名；含 '/' 时按路径本身判断，不搜索 path
+ * @param[in] target 要查找的文件名；含 '/' 时按路径本身判断，不搜索 path
  * @return malloc 出来的完整路径，由调用者 free；找不到返回 NULL
  */
 char *confc_find_path(const char *path,const char *target);
 
 /**
- * @brief 同 confc_find_path，另外报告命中的是 path 里的哪一项。
+ * @brief 同 confc_find_path，另外可以按文件类型筛选，并报告命中的是 path 里的哪一项。
  *
  * @param[in]  path   ':' 分隔的目录列表
- * @param[in]  target 要查找的可执行文件名
+ * @param[in]  target 要查找的文件名
  * @param[out] start  命中时指向 path 中那个路径项的起点；未命中、target 本身
  *                    是绝对路径时为 NULL；可以传 NULL
+ * @param[in]  type   类型/权限位掩码：要求 (st_mode & type) == type，0 表示不检查
+ *                    （只要求可读）。例如 S_IFREG 只要普通文件，
+ *                    S_IFREG|S_IXUSR 要求普通文件且属主可执行；常量来自
+ *                    <sys/stat.h>（glibc 下 -std=c99 可能还要 _DEFAULT_SOURCE，
+ *                    也可以直接写 0100000 / 0100000|0100 这样的八进制数）
  * @return malloc 出来的完整路径，由调用者 free；找不到返回 NULL
  */
-char *confc_ex_find_path(const char *path,const char *target,char **start);
+char *confc_ex_find_path(const char *path,const char *target,char **start,int type);
 
 /**
  * @brief 解析转义序列，返回转义后的字符。
@@ -198,6 +204,18 @@ int ini_del_section(ini_t *file,const char *section);
 int ini_del_pair(ini_t *file,const char *section,const char *key);
 int ini_del_pair_from_section(ini_section_t *section,const char *key);
 
+/**
+ * @brief 按完整键名查找，key 形如 "a.b"、"a.b.c"（section 名 + 键名）。
+ *
+ * 从最后一个 '.' 起依次向前尝试拆分（section 名本身可以带 '.'，如 [a.b]
+ * 里的键 c 对应 "a.b.c"）；都不命中时再退回根层（名字为 "" 的 section）
+ * 按整个 key 查找。
+ *
+ * @param[in] file ini 文件
+ * @param[in] key  完整键名
+ * @return 对应的 value；找不到返回 NULL
+ */
+const char *ini_find(ini_t *file,const char *key);
 const char *ini_lookup(ini_t *file,const char *section,const char *key);
 ini_section_t *ini_lookup_section(ini_t *file,const char *name);
 const char *ini_lookup_from_section(ini_section_t *section,const char *key);
@@ -219,25 +237,32 @@ typedef struct {
     toml_type_t *value;
 }toml_pair_t;
 
+/* toml_take_*：类型匹配时取出对应的值，不匹配（或 tp 为 NULL）时返回
+   NULL / 0 / 0.0 / -1；取出的字符串仍归 TOML 树所有，不要 free */
+
 typedef struct {
     toml_type_t tp;
     char *str;
 }toml_string_t;
+char *toml_take_string(toml_type_t *tp);
 
 typedef struct {
     toml_type_t tp;
     long v;
 }toml_integer_t;
+long toml_take_integer(toml_type_t *tp);
 
 typedef struct {
     toml_type_t tp;
     double v;
 }toml_float_t;
+double toml_take_float(toml_type_t *tp);
 
 typedef struct {
     toml_type_t tp;
     int v;
 }toml_boolean_t;
+int toml_take_boolean(toml_type_t *tp);
 
 typedef struct {
     toml_type_t tp;
@@ -253,38 +278,21 @@ typedef struct {
 
 typedef struct {
     toml_type_t tp;
-    const char *name;
     toml_pair_t *pairs;
     size_t size;
 }toml_table_t;
 
-typedef struct {
-    toml_type_t tp;
-    const char *name;
-    struct toml_table_item_t{
-        toml_pair_t *pairs;
-        size_t size;
-    } *table;
-    size_t size;
-}toml_array_of_tables_t;
-
-typedef struct {
-    size_t size;
-    toml_pair_t *pairs;
-}toml_t;
+typedef toml_table_t toml_t;
 
 
 toml_t toml_load(const char *filename);
 toml_t toml_load_from_memory(const char *file);
 void toml_unload(toml_t *file);
 
-void toml_add_table(toml_t *file,toml_table_t *table);
 void toml_add_pair(toml_table_t *table,toml_pair_t *pair);
 
-toml_type_t *toml_lookup(toml_t *file,const char *table,size_t i,const char *key);
-toml_type_t *toml_lookup_table(toml_t *file,const char *name);
-toml_type_t *toml_lookup_from_table(toml_table_t *table,const char *key);
-toml_type_t *toml_lookup_from_array_of_tables(toml_array_of_tables_t *table,size_t i,const char *key);
+toml_type_t *toml_find(toml_t *file,const char *key);
+toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
 
 
 
@@ -329,9 +337,9 @@ typedef darray_t(char) da_str;
 
 
 char *confc_find_path(const char *path,const char *target){
-    return confc_ex_find_path(path,target,NULL);
+    return confc_ex_find_path(path,target,NULL,0);
 }
-char *confc_ex_find_path(const char *path,const char *target,char **start){
+char *confc_ex_find_path(const char *path,const char *target,char **start,int type){
     if(start!=NULL){
         *start=NULL;
     }
@@ -342,9 +350,14 @@ char *confc_ex_find_path(const char *path,const char *target,char **start){
 
     /* target 带 '/' 时本身就是一个路径，不搜索 path */
     if(target[0]=='/'){
-        struct stat status;
-        if(stat(target,&status)!=0||!S_ISREG(status.st_mode)||access(target,X_OK)!=0){
+        if(access(target,R_OK)!=0){
             return NULL;
+        }
+        if(type!=0){
+            struct stat status;
+            if(stat(target,&status)!=0||(status.st_mode&(mode_t)type)!=(mode_t)type){
+                return NULL;
+            }
         }
         size_t size=strlen(target)+1;
         char *copy=malloc(size);
@@ -509,8 +522,12 @@ char *confc_ex_find_path(const char *path,const char *target,char **start){
             failed|=da_add(sizeof(char),&candidate,"");
 
             if(!failed){
-                struct stat status;
-                if(stat(candidate.arr,&status)==0&&S_ISREG(status.st_mode)&&access(candidate.arr,X_OK)==0){
+                int hit=(access(candidate.arr,R_OK)==0);
+                if(hit&&type!=0){
+                    struct stat status;
+                    hit=(stat(candidate.arr,&status)==0&&(status.st_mode&(mode_t)type)==(mode_t)type);
+                }
+                if(hit){
                     if(start!=NULL){
                         /* 命中的路径项在 path 里的起点（path 是 const，这里按声明转掉 const） */
                         *start=(char *)entry;
@@ -1711,6 +1728,51 @@ int ini_del_pair_from_section(ini_section_t *section,const char *key){
     return 0;
 }
 
+const char *ini_find(ini_t *file,const char *key){
+    if(file==NULL||key==NULL){
+        return NULL;
+    }
+
+    da_str sec;
+    da_init(&sec);
+    const char *ret=NULL;
+
+    /* 从最后一个 '.' 往前试：前缀当 section 名，后缀当键名。
+       section 名本身可以带 '.'（如 [a.b]），所以先试最深的拆分 */
+    const char *dot=key+strlen(key);
+    while(dot>key){
+        dot--;
+        if(*dot!='.'){
+            continue;
+        }
+
+        sec.size=0;
+        int failed=0;
+        for(const char *p=key;p<dot;p++){
+            failed|=da_add(sizeof(char),&sec,p);
+        }
+        failed|=da_add(sizeof(char),&sec,"");
+        if(failed){
+            break;
+        }
+
+        ini_section_t *s=ini_lookup_section(file,sec.arr);
+        if(s!=NULL){
+            ret=ini_lookup_from_section(s,dot+1);
+            if(ret!=NULL){
+                break;
+            }
+        }
+    }
+    da_clear(&sec);
+
+    if(ret!=NULL){
+        return ret;
+    }
+    /* 都不命中：整个 key 也许是根层的键（键名本身可以带 '.'） */
+    return ini_lookup(file,"",key);
+}
+
 const char *ini_lookup(ini_t *file,const char *section,const char *key){
     ini_section_t *sec=ini_lookup_section(file,section);
     if(sec==NULL){
@@ -1763,8 +1825,37 @@ const char *ini_lookup_from_section(ini_section_t *section,const char *key){
 
 
 
+char *toml_take_string(toml_type_t *tp){
+    if(tp==NULL||*tp!=TOML_STRING){
+        return NULL;
+    }
+    return ((toml_string_t*)tp)->str;
+}
+
+long toml_take_integer(toml_type_t *tp){
+    if(tp==NULL||*tp!=TOML_INTEGER){
+        return 0;
+    }
+    return ((toml_integer_t*)tp)->v;
+}
+
+double toml_take_float(toml_type_t *tp){
+    if(tp==NULL||*tp!=TOML_FLOAT){
+        return 0.0;
+    }
+    return ((toml_float_t*)tp)->v;
+}
+
+int toml_take_boolean(toml_type_t *tp){
+    if(tp==NULL||*tp!=TOML_BOOLEAN){
+        return -1;
+    }
+    return ((toml_boolean_t*)tp)->v;
+}
+
+
 toml_t toml_load(const char *filename){
-    toml_t ret={0};
+    toml_t ret={TOML_TABLE,NULL,0};
     if(filename==NULL){
         return ret;
     }
@@ -1813,7 +1904,8 @@ static void toml_free_value(toml_type_t *value){
     toml_type_t tp=*value;
     if(tp==TOML_STRING){
         free(((toml_string_t *)value)->str);
-    }else if(tp==TOML_ARRAY){
+    }else if(tp==TOML_ARRAY||tp==TOML_ARRAY_OF_TABLES){
+        /* 数组表也是 toml_array_t：items 里每个元素都是 TOML_TABLE */
         toml_array_t *arr=(toml_array_t *)value;
         for(size_t i=0;i<arr->size;i++){
             toml_free_value(arr->items[i]);
@@ -1826,17 +1918,6 @@ static void toml_free_value(toml_type_t *value){
             toml_free_value(table->pairs[i].value);
         }
         free(table->pairs);
-        /* name 指向根 pairs 的 key 或调用方自己的字符串，这里不单独释放 */
-    }else if(tp==TOML_ARRAY_OF_TABLES){
-        toml_array_of_tables_t *aot=(toml_array_of_tables_t *)value;
-        for(size_t i=0;i<aot->size;i++){
-            for(size_t j=0;j<aot->table[i].size;j++){
-                free(aot->table[i].pairs[j].key);
-                toml_free_value(aot->table[i].pairs[j].value);
-            }
-            free(aot->table[i].pairs);
-        }
-        free(aot->table);
     }
     free(value);
 }
@@ -1882,6 +1963,21 @@ static toml_type_t *toml_parse_string(const char *file,size_t *i){
         }
 
         if(!literal&&file[i]=='\\'){
+            /* 多行基本字符串的行尾反斜杠：吞掉换行及其后所有空白 */
+            if(multiline){
+                size_t j=i+1;
+                while(file[j]==' '||file[j]=='\t'||file[j]=='\r'){
+                    j++;
+                }
+                if(file[j]=='\n'){
+                    j++;
+                    while(file[j]==' '||file[j]=='\t'||file[j]=='\r'||file[j]=='\n'){
+                        j++;
+                    }
+                    i=j;
+                    continue;
+                }
+            }
             size_t n=0;
             char *r=confc_ex_parse_esc_all(&file[i],&n);
             if(r==NULL){
@@ -2053,9 +2149,15 @@ static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i){
     i++;
 
     for(;;){
-        /* 跳过空白和元素之间的逗号 */
+        /* 跳过空白、元素之间的逗号和注释 */
         while(file[i]==' '||file[i]=='\t'||file[i]=='\r'||file[i]=='\n'||file[i]==','){
             i++;
+        }
+        if(file[i]=='#'){
+            while(file[i]!='\0'&&file[i]!='\n'){
+                i++;
+            }
+            continue;
         }
         if(file[i]=='\0'||file[i]==']'){
             break;
@@ -2083,63 +2185,129 @@ static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i){
 #undef i
 }
 
-static void toml_commit_table(toml_t *ret,toml_table_t **now_table){
-    toml_table_t *cur=*now_table;
-    if(cur==NULL){
-        return ;
+static toml_table_t *toml_new_table(void){
+    toml_table_t *table=malloc(sizeof(toml_table_t));
+    if(table==NULL){
+        confc_log_err("toml_new_table: malloc %zu bytes failed: %s\n",sizeof(toml_table_t),strerror(errno));
+        return NULL;
     }
-    *now_table=NULL;
-
-    char *old_name=(char *)cur->name;
-
-    if(cur->tp!=TOML_ARRAY_OF_TABLES){
-        toml_add_table(ret,cur);
-        free(old_name);
-        return ;
-    }
-
-    toml_array_of_tables_t *aot=malloc(sizeof(toml_array_of_tables_t));
-    struct toml_table_item_t *items=malloc(sizeof(struct toml_table_item_t));
-    if(aot==NULL||items==NULL){
-        confc_log_err("toml_commit_table: malloc failed: %s\n",strerror(errno));
-        free(aot);
-        free(items);
-        cur->tp=TOML_TABLE;
-        toml_free_value((toml_type_t *)cur);
-        free(old_name);
-        return ;
-    }
-
-    aot->tp=TOML_ARRAY_OF_TABLES;
-    aot->name=old_name;
-    aot->table=items;
-    aot->size=1;
-    items[0].pairs=cur->pairs;
-    items[0].size=cur->size;
-
-    /* 同名的是普通 table：这一段没地方放，直接释放 */
-    toml_type_t *existing=toml_lookup_table(ret,old_name);
-    if(existing!=NULL&&*existing!=TOML_ARRAY_OF_TABLES){
-        confc_log_err("toml_commit_table: \"%s\" already exists as a table\n",old_name);
-        cur->tp=TOML_TABLE;
-        toml_free_value((toml_type_t *)cur);
-        free(aot->table);
-        free(aot);
-        free(old_name);
-        return ;
-    }
-
-    toml_add_table(ret,(toml_table_t *)aot);
-
-    free(cur);
-    free(old_name);
+    table->tp=TOML_TABLE;
+    table->pairs=NULL;
+    table->size=0;
+    return table;
 }
 
-static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,const char *file,size_t *i){
+/* 二分查找键等于 seg[0..len) 的 pair（seg 不必以 '\0' 结尾） */
+static toml_type_t *toml_lookup_seg(toml_table_t *table,const char *seg,size_t len){
+    if(table==NULL||table->size==0){
+        return NULL;
+    }
+    size_t l=0,r=table->size-1;
+    while(l<=r&&r!=(size_t)-1){
+        size_t mid=l+(r-l)/2;
+        int res=strncmp(table->pairs[mid].key,seg,len);
+        if(res==0&&table->pairs[mid].key[len]!='\0'){
+            res=1;   /* pair 的键比 seg 长 */
+        }
+        if(res==0){
+            return table->pairs[mid].value;
+        }else if(res<0){
+            l=mid+1;
+        }else{
+            r=mid-1;
+        }
+    }
+    return NULL;
+}
+
+/* 从 table 沿 seg 往下走一层：子表不存在且 create!=0 时新建；
+   子是数组表时取最后一个元素（[a.b] 跟在 [[a]] 后面的语义）。
+   走不下去（被非表值占住、OOM 等）返回 NULL */
+static toml_table_t *toml_descend(toml_table_t *table,const char *seg,int create){
+    if(table==NULL){
+        return NULL;
+    }
+    toml_type_t *v=toml_lookup_seg(table,seg,strlen(seg));
+    if(v==NULL){
+        if(!create){
+            return NULL;
+        }
+        toml_table_t *sub=toml_new_table();
+        if(sub==NULL){
+            return NULL;
+        }
+        toml_pair_t pair={.key=(char *)seg,.value=(toml_type_t *)sub};
+        toml_add_pair(table,&pair);
+        /* 加入失败（OOM）时 sub 已被 toml_add_pair 释放 */
+        v=toml_lookup_seg(table,seg,strlen(seg));
+        if(v!=(toml_type_t *)sub){
+            return NULL;
+        }
+    }
+    if(*v==TOML_TABLE){
+        return (toml_table_t *)v;
+    }
+    if(*v==TOML_ARRAY_OF_TABLES){
+        toml_array_t *arr=(toml_array_t *)v;
+        if(arr->size==0||arr->items==NULL){
+            return NULL;
+        }
+        toml_type_t *last=arr->items[arr->size-1];
+        if(last==NULL||*last!=TOML_TABLE){
+            return NULL;
+        }
+        return (toml_table_t *)last;
+    }
+    return NULL;
+}
+
+/* 解析一个键/表名段：裸段或带引号的段（引号里的 '.' 属于段本身）。
+   成功时 *out 是 malloc 的段字符串（调用者 free），返回 0；失败返回 1 */
+static int toml_parse_segment(const char *file,size_t *i,char **out){
 #define i (*i)
 
-    da_str key;
-    da_init(&key);
+    if(file[i]=='\"'||file[i]=='\''){
+        size_t used=0;
+        toml_type_t *s=toml_parse_string(&file[i],&used);
+        i+=used;
+        if(s==NULL){
+            return 1;
+        }
+        *out=((toml_string_t *)s)->str;
+        free(s);
+        return 0;
+    }
+
+    da_str seg;
+    da_init(&seg);
+    int failed=0;
+    while(file[i]!='\0'&&file[i]!='.'&&file[i]!=']'&&file[i]!='='&&
+          file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='#'){
+        failed|=da_add(sizeof(char),&seg,&file[i]);
+        i++;
+    }
+    if(seg.size==0||failed){
+        da_clear(&seg);
+        return 1;
+    }
+    failed|=da_add(sizeof(char),&seg,"");
+    if(failed||seg.arr==NULL){
+        da_clear(&seg);
+        return 1;
+    }
+    *out=seg.arr;
+    return 0;
+
+#undef i
+}
+
+static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,int *now_detached,const char *file,size_t *i){
+#define i (*i)
+
+    /* 键/表名的各个段（malloc 的字符串），'.' 分隔；引号段里的 '.' 属于段本身 */
+    darray_t(char *) segs;
+    da_init(&segs);
+    toml_type_t *v=NULL;
 
     /* 跳过空白 */
     while(file[i]==' '||file[i]=='\t'||file[i]=='\r'||file[i]=='\n'){
@@ -2151,39 +2319,29 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,const char 
         while(file[i]!='\0'&&file[i]!='\n'){
             i++;
         }
-        da_clear(&key);
-        return ;
+        goto L_DONE;
     }
 
-    /* 表头：[name] 或 [[name]]；先把上一段表挂到根上，再开一个新的 */
+    /* 表头：[a.b] 或 [[a.b]]，逐段在树里建/找嵌套的子表 */
     if(file[i]=='['){
         int aot=(file[i+1]=='[');
         i+=aot?2:1;
 
-        /* 表名：允许 a.b 这样的多段，也允许带引号的段；这里拼成一层名字（如 "a.b"） */
+        int bad=0;
         for(;;){
             while(file[i]==' '||file[i]=='\t'){
                 i++;
             }
-
-            if(file[i]=='\"'||file[i]=='\''){
-                size_t used=0;
-                toml_type_t *s=toml_parse_string(&file[i],&used);
-                if(s!=NULL){
-                    for(const char *q=((toml_string_t *)s)->str;*q!='\0';q++){
-                        da_add(sizeof(char),&key,q);
-                    }
-                    free(((toml_string_t *)s)->str);
-                    free(s);
-                }
-                i+=used;
-            }else{
-                while(file[i]!='\0'&&file[i]!='.'&&file[i]!=']'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!=' '&&file[i]!='\t'){
-                    da_add(sizeof(char),&key,&file[i]);
-                    i++;
-                }
+            char *seg=NULL;
+            if(toml_parse_segment(file,&i,&seg)!=0){
+                bad=1;
+                break;
             }
-
+            if(da_add(sizeof(char *),&segs,&seg)!=0){
+                free(seg);
+                bad=1;
+                break;
+            }
             while(file[i]==' '||file[i]=='\t'){
                 i++;
             }
@@ -2191,71 +2349,131 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,const char 
                 break;
             }
             i++;
-            da_add(sizeof(char),&key,".");
         }
-        da_add(sizeof(char),&key,"");
-
-        if(file[i]==']'){
-            i++;
-            if(aot&&file[i]==']'){
+        if(!bad){
+            if(file[i]!=']'){
+                bad=1;
+            }else{
                 i++;
+                if(aot){
+                    if(file[i]!=']'){
+                        bad=1;
+                    }else{
+                        i++;
+                    }
+                }
             }
         }
-        while(file[i]!='\0'&&file[i]!='\n'&&file[i]!='\r'){
+        while(file[i]!='\0'&&file[i]!='\n'){
             i++;
         }
 
-        toml_commit_table(ret,now_table);
-
-        toml_table_t *table=malloc(sizeof(toml_table_t));
-        if(table==NULL){
-            confc_log_err("toml_parse_per_pair: malloc %zu bytes failed: %s\n",sizeof(toml_table_t),strerror(errno));
-            da_clear(&key);
-            return ;
+        /* 释放上一个没接进树的临时表 */
+        if(*now_detached){
+            toml_free_value((toml_type_t *)*now_table);
+            *now_table=NULL;
+            *now_detached=0;
         }
-        /* tp 顺便当标记：TOML_ARRAY_OF_TABLES 表示这一段来自 [[name]]，
-           toml_commit_table 会据此把它包成 AOT 的一个元素 */
-        *table=(toml_table_t){.tp=aot?TOML_ARRAY_OF_TABLES:TOML_TABLE,.name=key.arr,.pairs=NULL,.size=0};
-        *now_table=table;
-        return ;
+
+        toml_table_t *target=NULL;
+        if(!bad&&segs.size>0){
+            toml_table_t *cur=ret;
+            for(size_t k=0;k+1<segs.size;k++){
+                cur=toml_descend(cur,segs.arr[k],1);
+                if(cur==NULL){
+                    break;
+                }
+            }
+            if(cur!=NULL){
+                char *last=segs.arr[segs.size-1];
+                toml_type_t *exist=toml_lookup_seg(cur,last,strlen(last));
+                if(aot){
+                    if(exist==NULL){
+                        toml_array_t *arr=malloc(sizeof(toml_array_t));
+                        if(arr!=NULL){
+                            arr->tp=TOML_ARRAY_OF_TABLES;
+                            arr->items=NULL;
+                            arr->size=0;
+                            toml_pair_t pair={.key=last,.value=(toml_type_t *)arr};
+                            toml_add_pair(cur,&pair);
+                            exist=toml_lookup_seg(cur,last,strlen(last));
+                        }
+                    }
+                    if(exist!=NULL&&*exist==TOML_ARRAY_OF_TABLES){
+                        /* [[name]]：往数组表里追加一个新元素 */
+                        toml_array_t *arr=(toml_array_t *)exist;
+                        toml_table_t *elem=toml_new_table();
+                        if(elem!=NULL){
+                            toml_type_t **items=realloc(arr->items,(arr->size+1)*sizeof(toml_type_t *));
+                            if(items!=NULL){
+                                arr->items=items;
+                                arr->items[arr->size++]=(toml_type_t *)elem;
+                                target=elem;
+                            }else{
+                                confc_log_err("toml_parse_per_pair: realloc %zu bytes failed: %s\n",(size_t)((arr->size+1)*sizeof(toml_type_t *)),strerror(errno));
+                                toml_free_value((toml_type_t *)elem);
+                            }
+                        }
+                    }else if(exist!=NULL){
+                        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-array value\n",last);
+                    }
+                }else{
+                    if(exist==NULL){
+                        toml_table_t *sub=toml_new_table();
+                        if(sub!=NULL){
+                            toml_pair_t pair={.key=last,.value=(toml_type_t *)sub};
+                            toml_add_pair(cur,&pair);
+                            exist=toml_lookup_seg(cur,last,strlen(last));
+                        }
+                    }
+                    if(exist!=NULL&&*exist==TOML_TABLE){
+                        /* 重复表头：合并进已有的表，键按后写覆盖 */
+                        target=(toml_table_t *)exist;
+                    }else if(exist!=NULL){
+                        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-table value\n",last);
+                    }
+                }
+            }
+        }else{
+            confc_log_err("toml_parse_per_pair: bad table header\n");
+        }
+
+        if(target==NULL){
+            /* 接不进树：这一段里的键值先收进一个脱离的临时表，下一个表头时释放 */
+            *now_table=toml_new_table();
+            *now_detached=(*now_table!=NULL);
+        }else{
+            *now_table=target;
+            *now_detached=0;
+        }
+        goto L_DONE;
     }
 
-    /* 键：可以带引号，也可以裸写 */
-    if(file[i]=='\"'||file[i]=='\''){
-        char q=file[i];
-        int literal=(q=='\'');
-        i++;
-        while(file[i]!='\0'&&file[i]!=q){
-            if(literal||file[i]!='\\'){
-                da_add(sizeof(char),&key,&file[i]);
-                i++;
-                continue;
-            }
-
-            size_t n=0;
-            char *r=confc_ex_parse_esc_all(&file[i],&n);
-            if(r==NULL){
-                i++;
-                continue;
-            }
-            for(size_t k=0;r[k]!='\0';k++){
-                da_add(sizeof(char),&key,&r[k]);
-            }
-            free(r);
-            i+=n;
-        }
-        if(file[i]==q){
+    /* 键：可以是 a.b.c 这样的多段，每段可带引号 */
+    for(;;){
+        while(file[i]==' '||file[i]=='\t'){
             i++;
         }
-    }else{
-        while(file[i]!='\0'&&file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='='&&file[i]!='#'){
-            da_add(sizeof(char),&key,&file[i]);
+        char *seg=NULL;
+        if(toml_parse_segment(file,&i,&seg)!=0){
+            while(file[i]!='\0'&&file[i]!='\n'){
+                i++;
+            }
+            goto L_DONE;
+        }
+        if(da_add(sizeof(char *),&segs,&seg)!=0){
+            free(seg);
+            while(file[i]!='\0'&&file[i]!='\n'){
+                i++;
+            }
+            goto L_DONE;
+        }
+        while(file[i]==' '||file[i]=='\t'){
             i++;
         }
-    }
-    da_add(sizeof(char),&key,"");
-
-    while(file[i]==' '||file[i]=='\t'){
+        if(file[i]!='.'){
+            break;
+        }
         i++;
     }
 
@@ -2264,8 +2482,7 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,const char 
         while(file[i]!='\0'&&file[i]!='\n'){
             i++;
         }
-        da_clear(&key);
-        return ;
+        goto L_DONE;
     }
     i++;
 
@@ -2274,86 +2491,63 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,const char 
     }
 
     /* 值：交给 toml_parse_value 统一解析 */
-    toml_type_t *v=toml_parse_value(file,&i);
+    v=toml_parse_value(file,&i);
 
     /* 这一行剩下的东西（注释等）跳过 */
     while(file[i]!='\0'&&file[i]!='\n'){
         i++;
     }
 
-    if(v==NULL){
-        da_clear(&key);
-        return ;
-    }
-
-    /* 根层的键放到一个名字为 "" 的表里 */
-    if(*now_table==NULL){
-        toml_table_t *table=malloc(sizeof(toml_table_t));
-        char *name=malloc(1);
-        if(table==NULL||name==NULL){
-            confc_log_err("toml_parse_per_pair: malloc failed: %s\n",strerror(errno));
-            free(table);
-            free(name);
-            toml_free_value(v);
-            da_clear(&key);
-            return ;
-        }
-        name[0]='\0';
-        *table=(toml_table_t){.tp=TOML_TABLE,.name=name,.pairs=NULL,.size=0};
-        *now_table=table;
-    }
-
-    /* dotted key：a.b.c = v 的表名直接就是 a.b（根下只有一层表，不嵌套） */
-    char *dotp=strrchr(key.arr,'.');
-    char *part=key.arr;
-    toml_table_t *target=*now_table;
-    if(dotp!=NULL&&dotp!=key.arr){
-        *dotp='\0';
-        part=dotp+1;
-
-        toml_type_t *sub=toml_lookup_table(ret,key.arr);
-        if(sub==NULL||*sub!=TOML_TABLE){
-            toml_table_t *table=malloc(sizeof(toml_table_t));
-            if(table==NULL){
-                confc_log_err("toml_parse_per_pair: malloc %zu bytes failed: %s\n",sizeof(toml_table_t),strerror(errno));
-                toml_free_value(v);
-                da_clear(&key);
-                return ;
+    if(v!=NULL&&*now_table!=NULL&&segs.size>0){
+        /* dotted key：中间各段在当前表里逐层建/找子表，最后一段是键 */
+        toml_table_t *target=*now_table;
+        for(size_t k=0;k+1<segs.size;k++){
+            target=toml_descend(target,segs.arr[k],1);
+            if(target==NULL){
+                break;
             }
-            *table=(toml_table_t){.tp=TOML_TABLE,.name=key.arr,.pairs=NULL,.size=0};
-
-            toml_add_table(ret,table);   /* name 会被拷到根上并把 table->name 指回去 */
-            sub=(toml_type_t *)table;
         }
-        target=(toml_table_t *)sub;
+        if(target!=NULL){
+            toml_pair_t pair={.key=segs.arr[segs.size-1],.value=v};
+            toml_add_pair(target,&pair);
+            v=NULL;   /* 所有权已交给表（失败时也会被释放） */
+        }
     }
 
-    toml_pair_t pair={.key=part,.value=v};
-    toml_add_pair(target,&pair);
-
-    da_clear(&key);
+L_DONE:
+    if(v!=NULL){
+        toml_free_value(v);
+    }
+    for(size_t k=0;k<segs.size;k++){
+        free(segs.arr[k]);
+    }
+    da_clear(&segs);
 
 #undef i
 }
 
 toml_t toml_load_from_memory(const char *file){
-    toml_t ret={0};
+    toml_t ret={TOML_TABLE,NULL,0};
     if(file==NULL){
         return ret;
     }
 
-    toml_table_t *now_table=NULL;
+    /* 根本身就是表：表头出现之前的键值直接放进 ret */
+    toml_table_t *now_table=&ret;
+    int now_detached=0;
     size_t i=0;
     while(file[i]!='\0'){
         size_t before=i;
-        toml_parse_per_pair(&ret,&now_table,file,&i);
+        toml_parse_per_pair(&ret,&now_table,&now_detached,file,&i);
         if(i==before){
             i++;   /* 保证一定前进，避免死循环 */
         }
     }
 
-    /* 收尾：把最后一段表挂到根上 */
-    toml_commit_table(&ret,&now_table);
+    /* 收尾：释放最后一个脱离树的临时表（如果有） */
+    if(now_detached){
+        toml_free_value((toml_type_t *)now_table);
+    }
 
     return ret;
 }
@@ -2372,136 +2566,18 @@ void toml_unload(toml_t *file){
     file->size=0;
 }
 
-void toml_add_table(toml_t *file,toml_table_t *table){
-    if(file==NULL||table==NULL){
-        confc_log_err("toml_add_table: nullptr argument\n");
-        return;
-    }
-
-    /* 表名来自表对象本身，按 table->tp 判断是 table 还是 array of tables */
-    const char *src_key=NULL;
-    if(table->tp==TOML_TABLE){
-        src_key=table->name;
-    }else if(table->tp==TOML_ARRAY_OF_TABLES){
-        src_key=((toml_array_of_tables_t *)table)->name;
-    }else{
-        confc_log_err("toml_add_table: not a table\n");
-        return;
-    }
-    if(src_key==NULL){
-        src_key="";
-    }
-
-    char *key=malloc(strlen(src_key)+1);
-    if(!key){
-        confc_log_err("toml_add_table: malloc %zu bytes failed: %s\n",(size_t)(strlen(src_key)+1),strerror(errno));
-        return;
-    }
-    strcpy(key,src_key);
-
-    if(file->size==0){
-        file->pairs=malloc(sizeof(toml_pair_t));
-        if(!file->pairs){
-            confc_log_err("toml_add_table: malloc %zu bytes failed: %s\n",sizeof(toml_pair_t),strerror(errno));
-            free(key);
-            return;
-        }
-        file->pairs[0].key=key;
-        file->pairs[0].value=(toml_type_t *)table;
-        if(table->tp==TOML_TABLE){
-            table->name=key;
-        }else{
-            ((toml_array_of_tables_t *)table)->name=key;
-        }
-        file->size++;
-        return;
-    }
-
-    size_t l=0,r=file->size-1;
-    size_t mid=l+(r-l)/2;
-    while(l<=r&&r!=(size_t)-1){
-        mid=l+(r-l)/2;
-        int res=strcmp(file->pairs[mid].key,key);
-        if(res==0){
-            if(file->pairs[mid].value==(toml_type_t *)table){
-                /* 同一个对象重复加入：已经在根上，直接忽略 */
-                free(key);
-                return;
-            }
-            if(table->tp==TOML_ARRAY_OF_TABLES){
-                /* 同名：已有 AOT 就把新对象里的元素并进数组；已有 table 就报错 */
-                if(file->pairs[mid].value!=NULL&&*file->pairs[mid].value==TOML_ARRAY_OF_TABLES){
-                    toml_array_of_tables_t *dst=(toml_array_of_tables_t *)file->pairs[mid].value;
-                    toml_array_of_tables_t *src=(toml_array_of_tables_t *)table;
-                    if(src->size>0){
-                        struct toml_table_item_t *items=realloc(dst->table,(dst->size+src->size)*sizeof(struct toml_table_item_t));
-                        if(items==NULL){
-                            confc_log_err("toml_add_table: realloc %zu bytes failed: %s\n",(size_t)((dst->size+src->size)*sizeof(struct toml_table_item_t)),strerror(errno));
-                            free(key);
-                            toml_free_value((toml_type_t *)table);
-                            return;
-                        }
-                        dst->table=items;
-                        for(size_t k=0;k<src->size;k++){
-                            dst->table[dst->size+k]=src->table[k];
-                        }
-                        dst->size+=src->size;
-                    }
-                    /* 元素已经交给 dst，回收 src 的壳（pairs 不能动，已经被 dst 接管） */
-                    free(src->table);
-                    free(src);
-                }else{
-                    confc_log_err("toml_add_table: \"%s\" already exists as a table, cannot add array of tables\n",key);
-                    toml_free_value((toml_type_t *)table);
-                }
-                free(key);
-                return;
-            }
-            confc_log_err("toml_add_table: duplicate key \"%s\", overwritten\n",key);
-            free(key);
-            toml_free_value(file->pairs[mid].value);   /* 覆盖前把旧值释放掉 */
-            file->pairs[mid].value=(toml_type_t *)table;
-            if(table->tp==TOML_TABLE){
-                table->name=file->pairs[mid].key;
-            }else{
-                ((toml_array_of_tables_t *)table)->name=file->pairs[mid].key;
-            }
-            return;
-        }else if(res<0){
-            l=mid+1;
-        }else{
-            r=mid-1;
-        }
-    }
-
-    toml_pair_t *pairs=realloc(file->pairs,(file->size+1)*sizeof(toml_pair_t));
-    if(!pairs){
-        confc_log_err("toml_add_table: realloc %zu bytes failed: %s\n",(size_t)((file->size+1)*sizeof(toml_pair_t)),strerror(errno));
-        free(key);
-        return;
-    }
-    file->pairs=pairs;
-    memmove(&file->pairs[l+1],&file->pairs[l],(file->size-l)*sizeof(toml_pair_t));
-    file->pairs[l].key=key;
-    file->pairs[l].value=(toml_type_t *)table;
-    if(table->tp==TOML_TABLE){
-        table->name=key;
-    }else{
-        ((toml_array_of_tables_t *)table)->name=key;
-    }
-    file->size++;
-}
-
 void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
     if(table==NULL||pair==NULL){
         confc_log_err("toml_add_pair: nullptr argument\n");
         return;
     }
 
+    /* key 会被拷贝；value 的所有权总是交给本函数（分配失败时也会释放） */
     const char *src_key=pair->key?pair->key:"";
     char *key=malloc(strlen(src_key)+1);
     if(!key){
         confc_log_err("toml_add_pair: malloc %zu bytes failed: %s\n",(size_t)(strlen(src_key)+1),strerror(errno));
+        toml_free_value(pair->value);
         return;
     }
     strcpy(key,src_key);
@@ -2511,6 +2587,7 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
         if(!table->pairs){
             confc_log_err("toml_add_pair: malloc %zu bytes failed: %s\n",sizeof(toml_pair_t),strerror(errno));
             free(key);
+            toml_free_value(pair->value);
             return;
         }
         table->pairs[0].key=key;
@@ -2543,6 +2620,7 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
     if(!pairs){
         confc_log_err("toml_add_pair: realloc %zu bytes failed: %s\n",(size_t)((table->size+1)*sizeof(toml_pair_t)),strerror(errno));
         free(key);
+        toml_free_value(pair->value);
         return;
     }
     table->pairs=pairs;
@@ -2553,84 +2631,75 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
 }
 
 
-toml_type_t *toml_lookup(toml_t *file,const char *table,size_t i,const char *key){
-    if(file==NULL||key==NULL){
+/* seg[0..len) 必须是十进制下标；越界或含非数字字符返回 NULL */
+static toml_type_t *toml_lookup_index(toml_array_t *arr,const char *seg,size_t len){
+    if(arr==NULL||arr->items==NULL){
         return NULL;
     }
-
-    if(table==NULL||table[0]=='\0'){
-        /* 根层的键放在名字为 "" 的表里（和 ini 的根 section 一致） */
-        toml_type_t *root=toml_lookup_table(file,"");
-        if(root!=NULL&&*root==TOML_TABLE){
-            return toml_lookup_from_table((toml_table_t *)root,key);
+    size_t idx=0;
+    for(size_t k=0;k<len;k++){
+        char c=seg[k];
+        if(c<'0'||c>'9'){
+            return NULL;
         }
+        size_t d=(size_t)(c-'0');
+        if(idx>(~(size_t)0-d)/10){
+            return NULL;
+        }
+        idx=idx*10+d;
+    }
+    if(idx>=arr->size){
         return NULL;
     }
-
-    toml_type_t *found=toml_lookup_table(file,table);
-    if(found==NULL){
-        return NULL;
-    }
-    /* 每个值结构体都以 toml_type_t tp 开头，解引用即得类型 */
-    toml_type_t tp=*found;
-    if(tp==TOML_TABLE){
-        return toml_lookup_from_table((toml_table_t *)found,key);
-    }
-    if(tp==TOML_ARRAY_OF_TABLES){
-        return toml_lookup_from_array_of_tables((toml_array_of_tables_t *)found,i,key);
-    }
-    return NULL;
+    return arr->items[idx];
 }
 
-toml_type_t *toml_lookup_table(toml_t *file,const char *name){
-    if(file==NULL||name==NULL||file->size==0){
+toml_type_t *toml_find(toml_t *file,const char *key){
+    if(file==NULL||key==NULL||key[0]=='\0'){
         return NULL;
     }
 
-    size_t l=0,r=file->size-1;
-    while(l<=r&&r!=(size_t)-1){
-        size_t mid=l+(r-l)/2;
-        int res=strcmp(file->pairs[mid].key,name);
-        if(res==0){
-            return file->pairs[mid].value;
-        }else if(res<0){
-            l=mid+1;
+    /* 每个值结构体都以 toml_type_t tp 开头，解引用即得类型；
+       根按类型定义就是表，不检查它的 tp */
+    toml_type_t *cur=(toml_type_t *)file;
+    int is_root=1;
+    const char *p=key;
+    for(;;){
+        const char *dot=strchr(p,'.');
+        size_t len=dot?(size_t)(dot-p):strlen(p);
+        if(len==0){
+            return NULL;   /* 空段：开头/结尾/连续的 '.' */
+        }
+
+        if(is_root||*cur==TOML_TABLE){
+            cur=toml_lookup_seg((toml_table_t *)cur,p,len);
+        }else if(*cur==TOML_ARRAY||*cur==TOML_ARRAY_OF_TABLES){
+            cur=toml_lookup_index((toml_array_t *)cur,p,len);
         }else{
-            r=mid-1;
+            return NULL;   /* 标量值下面没有子键 */
         }
+        if(cur==NULL){
+            return NULL;
+        }
+        is_root=0;
+
+        if(dot==NULL){
+            return cur;
+        }
+        p=dot+1;
+    }
+}
+
+toml_type_t *toml_lookup_table(toml_table_t *table,const char *name){
+    if(table==NULL||name==NULL){
+        return NULL;
+    }
+    toml_type_t *v=toml_lookup_seg(table,name,strlen(name));
+    if(v!=NULL&&(*v==TOML_TABLE||*v==TOML_ARRAY_OF_TABLES)){
+        return v;
     }
     return NULL;
 }
-
-toml_type_t *toml_lookup_from_table(toml_table_t *table,const char *key){
-    if(table==NULL||key==NULL||table->size==0){
-        return NULL;
-    }
-
-    size_t l=0,r=table->size-1;
-    while(l<=r&&r!=(size_t)-1){
-        size_t mid=l+(r-l)/2;
-        int res=strcmp(table->pairs[mid].key,key);
-        if(res==0){
-            return table->pairs[mid].value;
-        }else if(res<0){
-            l=mid+1;
-        }else{
-            r=mid-1;
-        }
-    }
-    return NULL;
-}
-
-toml_type_t *toml_lookup_from_array_of_tables(toml_array_of_tables_t *table,size_t i,const char *key){
-    if(table==NULL||key==NULL||i>=table->size||table->table==NULL){
-        return NULL;
-    }
-
-    toml_table_t item={.tp=TOML_TABLE,.name=table->name,.pairs=table->table[i].pairs,.size=table->table[i].size};
-    return toml_lookup_from_table(&item,key);
-}
-
 
 
 #ifndef DARRAY_H
