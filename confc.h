@@ -10,7 +10,6 @@ typedef long ssize_t;
 
 #include <stdio.h>
 
-
 /**
  * @brief 在以 ':' 分隔的 path 中查找可读的 target。
  *
@@ -171,8 +170,6 @@ unsigned long confc_str_to_date(const char *str);
  */
 unsigned long confc_ex_str_to_date(const char *str,long *time_zone,size_t *n,int *error);
 
-
-
 typedef struct {
     char *key;
     char *value;
@@ -219,7 +216,6 @@ const char *ini_find(ini_t *file,const char *key);
 const char *ini_lookup(ini_t *file,const char *section,const char *key);
 ini_section_t *ini_lookup_section(ini_t *file,const char *name);
 const char *ini_lookup_from_section(ini_section_t *section,const char *key);
-
 
 typedef enum {
     TOML_STRING,
@@ -284,7 +280,6 @@ typedef struct {
 
 typedef toml_table_t toml_t;
 
-
 toml_t toml_load(const char *filename);
 toml_t toml_load_from_memory(const char *file);
 void toml_unload(toml_t *file);
@@ -293,8 +288,6 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair);
 
 toml_type_t *toml_find(toml_t *file,const char *key);
 toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
-
-
 
 #ifdef CONFC_IMPLEMENTATION
 
@@ -315,6 +308,8 @@ toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
 #define confc_log_err(...) ((void)0)
 #endif
 
+static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i);
+
 #ifndef DARRAY_H
 
 #define darray_t(Tp) \
@@ -323,9 +318,9 @@ struct{\
     size_t size,real;\
 }
 
-inline static int da_init(void *array);
-inline static int da_add(size_t tp_size,void *array,const void *buf);
-inline static int da_clear(void *array);
+static inline int da_init(void *array);
+static inline int da_add(size_t tp_size,void *array,const void *buf);
+static inline int da_clear(void *array);
 
 #endif
 
@@ -334,7 +329,110 @@ inline static int da_clear(void *array);
 typedef darray_t(char) da_str;
 #endif
 
+static int confc_append_range(da_str *dst,const char *begin,const char *end){
+    int failed=0;
+    for(const char *p=begin;p<end;p++){
+        failed|=da_add(sizeof(char),dst,p);
+    }
+    return failed;
+}
 
+static int confc_append_string(da_str *dst,const char *str){
+    return confc_append_range(dst,str,str+strlen(str));
+}
+
+static int confc_is_name_char(char c,int first){
+    if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'){
+        return 1;
+    }
+    return !first&&c>='0'&&c<='9';
+}
+
+static const char *confc_lookup_home(const char *user,const char *user_end,da_str *name,int *failed){
+    if(user_end==user){
+        const char *home=getenv("HOME");
+        if(home==NULL||home[0]=='\0'){
+            struct passwd *pw=getpwuid(getuid());
+            home=pw?pw->pw_dir:NULL;
+        }
+        return home;
+    }
+
+    name->size=0;
+    *failed|=confc_append_range(name,user,user_end);
+    *failed|=da_add(sizeof(char),name,"");
+    if(*failed){
+        return NULL;
+    }
+    struct passwd *pw=getpwnam(name->arr);
+    return pw?pw->pw_dir:NULL;
+}
+
+static const char *confc_parse_path_variable(const char *pos,const char *end,const char **var,size_t *var_size){
+    const char *next=pos;
+    *var=NULL;
+    *var_size=0;
+    if(*pos!='$'||pos+1>=end){
+        return next;
+    }
+
+    if(pos[1]=='{'){
+        const char *close=pos+2;
+        while(close<end&&*close!='}'){
+            close++;
+        }
+        if(close<=pos+2||close>=end||!confc_is_name_char(pos[2],1)){
+            return next;
+        }
+        for(const char *p=pos+3;p<close;p++){
+            if(!confc_is_name_char(*p,0)){
+                return next;
+            }
+        }
+        *var=pos+2;
+        *var_size=(size_t)(close-pos-2);
+        return close+1;
+    }
+
+    if(!confc_is_name_char(pos[1],1)){
+        return next;
+    }
+    const char *p=pos+2;
+    while(p<end&&confc_is_name_char(*p,0)){
+        p++;
+    }
+    *var=pos+1;
+    *var_size=(size_t)(p-pos-1);
+    return p;
+}
+
+static char *confc_test_candidate(const da_str *dir,const char *target,da_str *candidate,int type,int *failed){
+    candidate->size=0;
+    *failed|=confc_append_range(candidate,dir->arr,dir->arr+dir->size);
+    if(dir->arr[dir->size-1]!='/'){
+        *failed|=da_add(sizeof(char),candidate,"/");
+    }
+    *failed|=confc_append_string(candidate,target);
+    *failed|=da_add(sizeof(char),candidate,"");
+    if(*failed){
+        return NULL;
+    }
+
+    int hit=(access(candidate->arr,R_OK)==0);
+    if(hit&&type!=0){
+        struct stat status;
+        hit=(stat(candidate->arr,&status)==0&&(status.st_mode&(mode_t)type)==(mode_t)type);
+    }
+    if(!hit){
+        return NULL;
+    }
+
+    char *ret=candidate->arr;
+    candidate->arr=NULL;
+    candidate->size=0;
+    candidate->real=0;
+    return ret;
+}
 
 char *confc_find_path(const char *path,const char *target){
     return confc_ex_find_path(path,target,NULL,0);
@@ -396,37 +494,17 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
         if(pos<end&&*pos=='~'){
             const char *user=pos+1;
             const char *user_end=user;
-            while(user_end<end&&*user_end!='/'){ user_end++; }
-
-            const char *home=NULL;
-            if(user_end==user){
-                home=getenv("HOME");
-                if(home==NULL||home[0]=='\0'){
-                    struct passwd *pw=getpwuid(getuid());
-                    home=pw?pw->pw_dir:NULL;
-                }
-            }else{
-                name.size=0;
-                for(const char *p=user;p<user_end;p++){
-                    failed|=da_add(sizeof(char),&name,p);
-                }
-                failed|=da_add(sizeof(char),&name,"");
-                if(!failed){
-                    struct passwd *pw=getpwnam(name.arr);
-                    home=pw?pw->pw_dir:NULL;
-                }
+            while(user_end<end&&*user_end!='/'){
+                user_end++;
             }
 
+            const char *home=confc_lookup_home(user,user_end,&name,&failed);
             if(home!=NULL&&home[0]!='\0'){
-                for(const char *p=home;*p!='\0';p++){
-                    failed|=da_add(sizeof(char),&dir,p);
-                }
+                failed|=confc_append_string(&dir,home);
             }else{
                 /* 取不到家目录（如用户名不存在）时原样保留 */
                 failed|=da_add(sizeof(char),&dir,"~");
-                for(const char *p=user;p<user_end;p++){
-                    failed|=da_add(sizeof(char),&dir,p);
-                }
+                failed|=confc_append_range(&dir,user,user_end);
             }
             pos=user_end;
         }
@@ -434,45 +512,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
         while(pos<end){
             const char *var=NULL;
             size_t var_size=0;
-            const char *next=pos;
-
-            if(*pos=='$'&&pos+1<end){
-                if(pos[1]=='{'){
-                    const char *close=pos+2;
-                    while(close<end&&*close!='}'){
-                        close++;
-                    }
-                    if(close>pos+2&&close<end){
-                        int ok=((pos[2]>='a'&&pos[2]<='z')||(pos[2]>='A'&&pos[2]<='Z')||pos[2]=='_');
-                        for(const char *p=pos+3;ok&&p<close;p++){
-                            char c=*p;
-                            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_')){
-                                ok=0;
-                            }
-                        }
-                        if(ok){
-                            var=pos+2;
-                            var_size=close-pos-2;
-                            next=close+1;
-                        }
-                    }
-                }else{
-                    char c=pos[1];
-                    if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'){
-                        const char *p=pos+2;
-                        while(p<end){
-                            c=*p;
-                            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_')){
-                                break;
-                            }
-                            p++;
-                        }
-                        var=pos+1;
-                        var_size=p-pos-1;
-                        next=p;
-                    }
-                }
-            }
+            const char *next=confc_parse_path_variable(pos,end,&var,&var_size);
 
             if(var==NULL){
                 /* 其他变量写法、单独的 '$' 一律原样保留 */
@@ -482,63 +522,37 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
             }
 
             name.size=0;
-            for(const char *p=var;p<var+var_size;p++){
-                failed|=da_add(sizeof(char),&name,p);
-            }
+            failed|=confc_append_range(&name,var,var+var_size);
             failed|=da_add(sizeof(char),&name,"");
             const char *value=failed?NULL:getenv(name.arr);
             if(value!=NULL){
-                for(const char *p=value;*p!='\0';p++){
-                    failed|=da_add(sizeof(char),&dir,p);
-                }
+                failed|=confc_append_string(&dir,value);
             }
             pos=next;
         }
 
-        if(dir.size==0){
-            if(end!=entry){
-                /* 展开后为空的路径项（如引用了未定义的变量）跳过 */
-                if(*end=='\0'){
-                    break;
-                }
-                entry=end+1;
-                continue;
+        if(dir.size==0&&end!=entry){
+            /* 展开后为空的路径项（如引用了未定义的变量）跳过 */
+            if(*end=='\0'){
+                break;
             }
+            entry=end+1;
+            continue;
+        }
+        if(dir.size==0){
             /* 空路径项表示当前目录 */
             failed|=da_add(sizeof(char),&dir,".");
         }
 
         if(!failed){
-            candidate.size=0;
-            for(size_t i=0;i<dir.size;i++){
-                failed|=da_add(sizeof(char),&candidate,&dir.arr[i]);
+            ret=confc_test_candidate(&dir,target,&candidate,type,&failed);
+        }
+        if(ret!=NULL){
+            if(start!=NULL){
+                /* 命中的路径项在 path 里的起点（path 是 const，这里按声明转掉 const） */
+                *start=(char *)entry;
             }
-            if(dir.arr[dir.size-1]!='/'){
-                failed|=da_add(sizeof(char),&candidate,"/");
-            }
-            for(const char *p=target;*p!='\0';p++){
-                failed|=da_add(sizeof(char),&candidate,p);
-            }
-            failed|=da_add(sizeof(char),&candidate,"");
-
-            if(!failed){
-                int hit=(access(candidate.arr,R_OK)==0);
-                if(hit&&type!=0){
-                    struct stat status;
-                    hit=(stat(candidate.arr,&status)==0&&(status.st_mode&(mode_t)type)==(mode_t)type);
-                }
-                if(hit){
-                    if(start!=NULL){
-                        /* 命中的路径项在 path 里的起点（path 是 const，这里按声明转掉 const） */
-                        *start=(char *)entry;
-                    }
-                    ret=candidate.arr;
-                    candidate.arr=NULL;
-                    candidate.size=0;
-                    candidate.real=0;
-                    break;
-                }
-            }
+            break;
         }
 
         if(*end=='\0'){
@@ -562,7 +576,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
    confc_parse_esc_unicode:    同 confc_ex_parse_esc_unicode，不要消费长度 */
 char confc_parse_esc(const char *str){
     return confc_ex_parse_esc(str,NULL);
-} 
+}
 char confc_ex_parse_esc(const char *str,size_t *n){
     if(n!=NULL){
         *n=0;
@@ -623,18 +637,30 @@ char confc_ex_parse_esc(const char *str,size_t *n){
         *n=1;
     }
     switch(str[0]){
-        case 'a': return '\a';
-        case 'b': return '\b';
-        case 'f': return '\f';
-        case 'n': return '\n';
-        case 'r': return '\r';
-        case 't': return '\t';
-        case 'v': return '\v';
-        case '\\': return '\\';
-        case '\'': return '\'';
-        case '"': return '"';
-        case '?': return '?';
-        default: return str[0];
+    case 'a':
+        return '\a';
+    case 'b':
+        return '\b';
+    case 'f':
+        return '\f';
+    case 'n':
+        return '\n';
+    case 'r':
+        return '\r';
+    case 't':
+        return '\t';
+    case 'v':
+        return '\v';
+    case '\\':
+        return '\\';
+    case '\'':
+        return '\'';
+    case '"':
+        return '"';
+    case '?':
+        return '?';
+    default:
+        return str[0];
     }
 }
 
@@ -747,6 +773,109 @@ char *confc_ex_parse_esc_all(const char *str,size_t *n){
    strict=0：遵守 C 规则（0x 十六进制、前导 0 八进制、十进制，末尾可跟 u/l/ul/ull 等后缀）
    strict=1：遵守 TOML 规则（0x/0o/0b/十进制，数字之间允许 '_'，没有 C 后缀）
    *n 返回消费的字符数，*error：0 正常，1 解析完还有剩余字符，2 没能解析出完整值 */
+static size_t confc_int_suffix(const char *str,size_t used){
+    /* 只认 u、l、ll、ul、lu、ull、llu 这些后缀（大小写均可） */
+    size_t i=used;
+    while(i-used<3&&(str[i]=='u'||str[i]=='U'||str[i]=='l'||str[i]=='L')){
+        i++;
+    }
+    if(i==used){
+        return used;
+    }
+
+    char up[4];
+    size_t len=i-used;
+    for(size_t k=0;k<len;k++){
+        char c=str[used+k];
+        up[k]=(char)((c>='a'&&c<='z')?(c-'a'+'A'):c);
+    }
+    up[len]='\0';
+    if(strcmp(up,"U")==0||strcmp(up,"L")==0||strcmp(up,"LL")==0||
+        strcmp(up,"UL")==0||strcmp(up,"LU")==0||
+        strcmp(up,"ULL")==0||strcmp(up,"LLU")==0){
+        return i;
+    }
+    return used;
+}
+
+static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+    const char *p=str;
+    int neg=0;
+    if(*p=='+'||*p=='-'){
+        neg=(*p=='-');
+        p++;
+    }
+
+    int base=10;
+    if(p[0]=='0'&&(p[1]=='x'||p[1]=='X')){
+        base=16;
+        p+=2;
+    }else if(p[0]=='0'&&(p[1]=='o'||p[1]=='O')){
+        base=8;
+        p+=2;
+    }else if(p[0]=='0'&&(p[1]=='b'||p[1]=='B')){
+        base=2;
+        p+=2;
+    }
+
+    unsigned long acc=0;
+    size_t digits=0;
+    int overflow=0;
+    int underscore=0;
+    while(*p!='\0'){
+        char c=*p;
+        if(c=='_'){
+            /* '_' 只能夹在数字之间 */
+            if(digits==0||underscore){
+                break;
+            }
+            underscore=1;
+            p++;
+            continue;
+        }
+        int d=-1;
+        if(c>='0'&&c<='9'){
+            d=c-'0';
+        }else if(c>='a'&&c<='f'){
+            d=c-'a'+10;
+        }else if(c>='A'&&c<='F'){
+            d=c-'A'+10;
+        }
+        if(d<0||d>=base){
+            break;
+        }
+        underscore=0;
+        if(acc>(~0UL-(unsigned long)d)/(unsigned long)base){
+            overflow=1;
+        }
+        acc=acc*(unsigned long)base+(unsigned long)d;
+        digits++;
+        p++;
+    }
+
+    long value=0;
+    if(digits>0&&!underscore){
+        *used=(size_t)(p-str);
+        *complete=1;
+        if(neg){
+            if(overflow||acc>((unsigned long)LONG_MAX)+1UL){
+                *complete=0;
+                value=LONG_MIN;
+            }else{
+                value=(long)(0-acc);
+            }
+        }else{
+            if(overflow||acc>(unsigned long)LONG_MAX){
+                *complete=0;
+                value=LONG_MAX;
+            }else{
+                value=(long)acc;
+            }
+        }
+    }
+    return value;
+}
+
 long confc_str_to_int(const char *str){
     return confc_ex_str_to_int(str,NULL,NULL,0);
 }
@@ -772,105 +901,13 @@ long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
         if(end!=str){
             used=(size_t)(end-str);
             complete=1;
-
-            /* 只认 u、l、ll、ul、lu、ull、llu 这些后缀（大小写均可） */
-            size_t i=used;
-            while(i-used<3&&(str[i]=='u'||str[i]=='U'||str[i]=='l'||str[i]=='L')){
-                i++;
-            }
-            if(i>used){
-                char up[4];
-                size_t len=i-used;
-                for(size_t k=0;k<len;k++){
-                    char c=str[used+k];
-                    up[k]=(char)((c>='a'&&c<='z')?(c-'a'+'A'):c);
-                }
-                up[len]='\0';
-                if(strcmp(up,"U")==0||strcmp(up,"L")==0||strcmp(up,"LL")==0||
-                   strcmp(up,"UL")==0||strcmp(up,"LU")==0||
-                   strcmp(up,"ULL")==0||strcmp(up,"LLU")==0){
-                    used=i;
-                }
-            }
+            used=confc_int_suffix(str,used);
             if(errno==ERANGE){
                 complete=0;
             }
         }
     }else{
-        const char *p=str;
-        int neg=0;
-        if(*p=='+'||*p=='-'){
-            neg=(*p=='-');
-            p++;
-        }
-
-        int base=10;
-        if(p[0]=='0'&&(p[1]=='x'||p[1]=='X')){
-            base=16;
-            p+=2;
-        }else if(p[0]=='0'&&(p[1]=='o'||p[1]=='O')){
-            base=8;
-            p+=2;
-        }else if(p[0]=='0'&&(p[1]=='b'||p[1]=='B')){
-            base=2;
-            p+=2;
-        }
-
-        unsigned long acc=0;
-        size_t digits=0;
-        int overflow=0;
-        int underscore=0;
-
-        while(*p!='\0'){
-            char c=*p;
-            if(c=='_'){
-                /* '_' 只能夹在数字之间 */
-                if(digits==0||underscore){
-                    break;
-                }
-                underscore=1;
-                p++;
-                continue;
-            }
-            int d=-1;
-            if(c>='0'&&c<='9'){
-                d=c-'0';
-            }else if(c>='a'&&c<='f'){
-                d=c-'a'+10;
-            }else if(c>='A'&&c<='F'){
-                d=c-'A'+10;
-            }
-            if(d<0||d>=base){
-                break;
-            }
-            underscore=0;
-            if(acc>(~0UL-(unsigned long)d)/(unsigned long)base){
-                overflow=1;
-            }
-            acc=acc*(unsigned long)base+(unsigned long)d;
-            digits++;
-            p++;
-        }
-
-        if(digits>0&&!underscore){
-            used=(size_t)(p-str);
-            complete=1;
-            if(neg){
-                if(overflow||acc>((unsigned long)LONG_MAX)+1UL){
-                    complete=0;
-                    value=LONG_MIN;
-                }else{
-                    value=(long)(0-acc);
-                }
-            }else{
-                if(overflow||acc>(unsigned long)LONG_MAX){
-                    complete=0;
-                    value=LONG_MAX;
-                }else{
-                    value=(long)acc;
-                }
-            }
-        }
+        value=confc_parse_toml_int(str,&used,&complete);
     }
 
     if(n!=NULL){
@@ -886,6 +923,115 @@ long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
    strict=0：遵守 C 规则（strtod，末尾可跟 f/F/l/L）
    strict=1：遵守 TOML 规则（允许 inf/nan，数字之间允许 '_'，没有后缀、没有十六进制浮点）
    *n 返回消费的字符数，*error 同 confc_ex_str_to_int */
+static const char *confc_scan_float_digits(const char *p,size_t *digits,int *has_us,int *bad){
+    int underscore=0;
+    while(*p!='\0'){
+        char c=*p;
+        if(c=='_'){
+            if(*digits==0||underscore){
+                *bad=1;
+                break;
+            }
+            underscore=1;
+            *has_us=1;
+            p++;
+            continue;
+        }
+        if(c>='0'&&c<='9'){
+            underscore=0;
+            (*digits)++;
+            p++;
+            continue;
+        }
+        break;
+    }
+    if(*digits==0||underscore){
+        *bad=1;
+    }
+    return p;
+}
+
+static double confc_float_without_underscores(const char *str,size_t len,int *complete){
+    char *clean=malloc(len+1);
+    if(clean==NULL){
+        *complete=0;
+        return 0.0;
+    }
+
+    size_t k=0;
+    for(size_t j=0;j<len;j++){
+        if(str[j]!='_'){
+            clean[k++]=str[j];
+        }
+    }
+    clean[k]='\0';
+    double value=strtod(clean,NULL);
+    free(clean);
+    return value;
+}
+
+static double confc_parse_toml_float(const char *str,size_t *used,int *complete){
+    const char *p=str;
+    int neg=0;
+    int has_us=0;
+    double value=0.0;
+    if(*p=='+'||*p=='-'){
+        neg=(*p=='-');
+        p++;
+    }
+
+    if(strncmp(p,"inf",3)==0){
+        value=neg?-INFINITY:INFINITY;
+        p+=3;
+        *complete=1;
+    }else if(strncmp(p,"nan",3)==0){
+        value=NAN;
+        p+=3;
+        *complete=1;
+    }else{
+        int bad=0;
+
+        /* 整数和小数部分 */
+        size_t digits=0;
+        p=confc_scan_float_digits(p,&digits,&has_us,&bad);
+        if(!bad&&*p=='.'){
+            p++;
+            size_t fdigits=0;
+            p=confc_scan_float_digits(p,&fdigits,&has_us,&bad);
+        }
+
+        /* 指数部分；不完整时把 'e' 留作尾随字符 */
+        if(!bad&&(*p=='e'||*p=='E')){
+            const char *ep=p;
+            p++;
+            if(*p=='+'||*p=='-'){
+                p++;
+            }
+            size_t edigits=0;
+            int ebad=0;
+            p=confc_scan_float_digits(p,&edigits,&has_us,&ebad);
+            if(ebad){
+                p=ep;
+            }
+        }
+
+        if(!bad){
+            /* 语法检查完了，数值交给 strtod，避免自己累加带来的精度偏差 */
+            *complete=1;
+            if(!has_us){
+                value=strtod(str,NULL);
+            }else{
+                value=confc_float_without_underscores(str,(size_t)(p-str),complete);
+            }
+        }
+    }
+
+    if(*complete){
+        *used=(size_t)(p-str);
+    }
+    return value;
+}
+
 double confc_str_to_float(const char *str){
     return confc_ex_str_to_float(str,NULL,NULL,0);
 }
@@ -919,145 +1065,7 @@ double confc_ex_str_to_float(const char *str,size_t *n,int *error,int strict){
             }
         }
     }else{
-        const char *p=str;
-        int neg=0;
-        int has_us=0;
-        if(*p=='+'||*p=='-'){
-            neg=(*p=='-');
-            p++;
-        }
-
-        if(strncmp(p,"inf",3)==0){
-            value=neg?-INFINITY:INFINITY;
-            p+=3;
-            complete=1;
-        }else if(strncmp(p,"nan",3)==0){
-            value=NAN;
-            p+=3;
-            complete=1;
-        }else{
-            int bad=0;
-
-            /* 整数部分 */
-            size_t digits=0;
-            int underscore=0;
-            while(*p!='\0'){
-                char c=*p;
-                if(c=='_'){
-                    if(digits==0||underscore){
-                        bad=1;
-                        break;
-                    }
-                    underscore=1;
-                    has_us=1;
-                    p++;
-                    continue;
-                }
-                if(c>='0'&&c<='9'){
-                    underscore=0;
-                    digits++;
-                    p++;
-                    continue;
-                }
-                break;
-            }
-            if(digits==0||underscore){
-                bad=1;
-            }
-
-            /* 小数部分 */
-            if(!bad&&*p=='.'){
-                p++;
-                size_t fdigits=0;
-                underscore=0;
-                while(*p!='\0'){
-                    char c=*p;
-                    if(c=='_'){
-                        if(fdigits==0||underscore){
-                            bad=1;
-                            break;
-                        }
-                        underscore=1;
-                        has_us=1;
-                        p++;
-                        continue;
-                    }
-                    if(c>='0'&&c<='9'){
-                        underscore=0;
-                        fdigits++;
-                        p++;
-                        continue;
-                    }
-                    break;
-                }
-                if(fdigits==0||underscore){
-                    bad=1;
-                }
-            }
-
-            /* 指数部分；不完整时把 'e' 留作尾随字符 */
-            if(!bad&&(*p=='e'||*p=='E')){
-                const char *ep=p;
-                p++;
-                if(*p=='+'||*p=='-'){
-                    p++;
-                }
-                size_t edigits=0;
-                int ebad=0;
-                underscore=0;
-                while(*p!='\0'){
-                    char c=*p;
-                    if(c=='_'){
-                        if(edigits==0||underscore){
-                            ebad=1;
-                            break;
-                        }
-                        underscore=1;
-                        has_us=1;
-                        p++;
-                        continue;
-                    }
-                    if(c>='0'&&c<='9'){
-                        underscore=0;
-                        edigits++;
-                        p++;
-                        continue;
-                    }
-                    break;
-                }
-                if(ebad||underscore||edigits==0){
-                    p=ep;
-                }
-            }
-
-            if(!bad){
-                /* 语法检查完了，数值交给 strtod，避免自己累加带来的精度偏差 */
-                complete=1;
-                if(!has_us){
-                    value=strtod(str,NULL);
-                }else{
-                    size_t len=(size_t)(p-str);
-                    char *clean=malloc(len+1);
-                    if(clean==NULL){
-                        complete=0;
-                    }else{
-                        size_t k=0;
-                        for(size_t j=0;j<len;j++){
-                            if(str[j]!='_'){
-                                clean[k++]=str[j];
-                            }
-                        }
-                        clean[k]='\0';
-                        value=strtod(clean,NULL);
-                        free(clean);
-                    }
-                }
-            }
-        }
-
-        if(complete){
-            used=(size_t)(p-str);
-        }
+        value=confc_parse_toml_float(str,&used,&complete);
     }
 
     if(n!=NULL){
@@ -1073,6 +1081,48 @@ double confc_ex_str_to_float(const char *str,size_t *n,int *error,int strict){
    支持 TOML 写法：YYYY-MM-DD、YYYY-MM-DD[ Tt]HH:MM:SS、可带 .小数秒，
    以及可选的 Z 或 ±HH:MM 时区；没有时区按 UTC 处理。
    *time_zone 返回相对 UTC 的偏移（秒，东为正）；*n、*error 同前 */
+static const char *confc_skip_fraction(const char *p){
+    if(*p!='.'){
+        return p;
+    }
+
+    p++;
+    const char *digits=p;
+    while(*p>='0'&&*p<='9'){
+        p++;
+    }
+    return p==digits?NULL:p;
+}
+
+static const char *confc_parse_time_zone(const char *p,long *tz){
+    if(*p=='Z'||*p=='z'){
+        *tz=0;
+        return p+1;
+    }
+    if(*p!='+'&&*p!='-'){
+        return p;
+    }
+
+    long sign=(*p=='-')?-1:1;
+    p++;
+    if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+        return NULL;
+    }
+    long oh=(p[0]-'0')*10+(p[1]-'0');
+    if(p[2]!=':'){
+        return NULL;
+    }
+    if(p[3]<'0'||p[3]>'9'||p[4]<'0'||p[4]>'9'){
+        return NULL;
+    }
+    long om=(p[3]-'0')*10+(p[4]-'0');
+    if(oh>23||om>59){
+        return NULL;
+    }
+    *tz=sign*(oh*3600+om*60);
+    return p+5;
+}
+
 unsigned long confc_str_to_date(const char *str){
     return confc_ex_str_to_date(str,NULL,NULL,NULL);
 }
@@ -1097,20 +1147,36 @@ unsigned long confc_ex_str_to_date(const char *str,long *time_zone,size_t *n,int
 
     do{
         /* YYYY-MM-DD */
-        if(p[0]<'0'||p[0]>'9'){ break; }
-        if(p[1]<'0'||p[1]>'9'){ break; }
-        if(p[2]<'0'||p[2]>'9'){ break; }
-        if(p[3]<'0'||p[3]>'9'){ break; }
+        if(p[0]<'0'||p[0]>'9'){
+            break;
+        }
+        if(p[1]<'0'||p[1]>'9'){
+            break;
+        }
+        if(p[2]<'0'||p[2]>'9'){
+            break;
+        }
+        if(p[3]<'0'||p[3]>'9'){
+            break;
+        }
         year=(p[0]-'0')*1000+(p[1]-'0')*100+(p[2]-'0')*10+(p[3]-'0');
-        if(p[4]!='-'){ break; }
+        if(p[4]!='-'){
+            break;
+        }
         p+=5;
 
-        if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
+        if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+            break;
+        }
         month=(p[0]-'0')*10+(p[1]-'0');
-        if(p[2]!='-'){ break; }
+        if(p[2]!='-'){
+            break;
+        }
         p+=3;
 
-        if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
+        if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+            break;
+        }
         day=(p[0]-'0')*10+(p[1]-'0');
         p+=2;
 
@@ -1118,56 +1184,56 @@ unsigned long confc_ex_str_to_date(const char *str,long *time_zone,size_t *n,int
         if(*p=='T'||*p=='t'||*p==' '){
             p++;
 
-            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
+            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+                break;
+            }
             hour=(p[0]-'0')*10+(p[1]-'0');
-            if(p[2]!=':'){ break; }
+            if(p[2]!=':'){
+                break;
+            }
             p+=3;
 
-            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
+            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+                break;
+            }
             minute=(p[0]-'0')*10+(p[1]-'0');
-            if(p[2]!=':'){ break; }
+            if(p[2]!=':'){
+                break;
+            }
             p+=3;
 
-            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
+            if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){
+                break;
+            }
             second=(p[0]-'0')*10+(p[1]-'0');
             p+=2;
 
-            /* 小数秒：只消费，不参与时间戳 */
-            if(*p=='.'){
-                p++;
-                size_t fdigits=0;
-                while(*p>='0'&&*p<='9'){
-                    p++;
-                    fdigits++;
-                }
-                if(fdigits==0){ break; }
+            /* 小数秒只消费，不参与时间戳；时区转成相对 UTC 的秒数 */
+            const char *next=confc_skip_fraction(p);
+            if(next==NULL){
+                break;
             }
-
-            /* 时区 */
-            if(*p=='Z'||*p=='z'){
-                p++;
-                tz=0;
-            }else if(*p=='+'||*p=='-'){
-                long sign=(*p=='-')?-1:1;
-                p++;
-                if(p[0]<'0'||p[0]>'9'||p[1]<'0'||p[1]>'9'){ break; }
-                long oh=(p[0]-'0')*10+(p[1]-'0');
-                if(p[2]!=':'){ break; }
-                if(p[3]<'0'||p[3]>'9'||p[4]<'0'||p[4]>'9'){ break; }
-                long om=(p[3]-'0')*10+(p[4]-'0');
-                if(oh>23||om>59){ break; }
-                tz=sign*(oh*3600+om*60);
-                p+=5;
+            p=next;
+            next=confc_parse_time_zone(p,&tz);
+            if(next==NULL){
+                break;
             }
+            p=next;
         }
 
         /* 范围检查 */
-        if(month<1||month>12){ break; }
+        if(month<1||month>12){
+            break;
+        }
         static const int mdays[12]={31,28,31,30,31,30,31,31,30,31,30,31};
         int leap=((year%4==0&&year%100!=0)||year%400==0);
         int dim=mdays[month-1]+((month==2&&leap)?1:0);
-        if(day<1||day>dim){ break; }
-        if(hour>23||minute>59||second>60){ break; }
+        if(day<1||day>dim){
+            break;
+        }
+        if(hour>23||minute>59||second>60){
+            break;
+        }
 
         /* 公历 -> 1970-01-01 起的天数 */
         long y=year-((month<=2)?1:0);
@@ -1195,8 +1261,6 @@ unsigned long confc_ex_str_to_date(const char *str,long *time_zone,size_t *n,int
 
     return 0;
 }
-
-
 
 ini_t ini_load(const char *filename){
     ini_t ret={0};
@@ -1240,7 +1304,6 @@ ini_t ini_load(const char *filename){
     return ret;
 }
 
-
 static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char *file,size_t *i){
 #define i (*i)
 
@@ -1252,7 +1315,7 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
         i++;
     }
     if(file[i]=='\n'||file[i]=='\r'||file[i]=='\0'){
-        return ;
+        return;
     }
 
     if(file[i]=='['){
@@ -1269,7 +1332,7 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
                 i++;
             }
             da_clear(&key);
-            return ;
+            return;
         }
         while(key.size&&key.arr[key.size-1]==' '){
             key.size--;
@@ -1282,12 +1345,12 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
         while(file[i]!='\n'&&file[i]!='\0'){
             i++;
         }
-        return ;
+        return;
     }else if(file[i]=='#'){
         while(file[i]!='\n'&&file[i]!='\0'){
             i++;
         }
-        return ;
+        return;
     }
 
     while(file[i]!='='&&file[i]!='#'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='\0'){
@@ -1300,7 +1363,7 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
             i++;
         }
         da_clear(&key);
-        return ;
+        return;
     }
     while(key.arr[key.size-1]==' '){
         key.size--;
@@ -1363,7 +1426,7 @@ ini_t ini_load_from_memory(const char *file){
 
 void ini_unload(ini_t *file){
     if(file==NULL){
-        return ;
+        return;
     }
     for(size_t i=0;i<file->section_size;i++){
         free(file->sections[i].name);
@@ -1388,34 +1451,28 @@ char *ini_write_to_memory(ini_t *file){
     da_init(&mem);
 
     int failed=0;
-    
+
     for(size_t i=0;i<file->section_size;i++){
         ini_section_t *section=&file->sections[i];
         if(section->name!=NULL&&section->name[0]!='\0'){
             failed|=da_add(sizeof(char),&mem,"[");
-            for(const char *p=section->name;*p!='\0';p++){
-                failed|=da_add(sizeof(char),&mem,p);
-            }
+            failed|=confc_append_string(&mem,section->name);
             failed|=da_add(sizeof(char),&mem,"]");
             failed|=da_add(sizeof(char),&mem,"\n");
         }
         for(size_t j=0;j<section->pair_size;j++){
             ini_pair_t *pair=&section->pairs[j];
             if(pair->key!=NULL){
-                for(const char *p=pair->key;*p!='\0';p++){
-                    failed|=da_add(sizeof(char),&mem,p);
-                }
+                failed|=confc_append_string(&mem,pair->key);
             }
             failed|=da_add(sizeof(char),&mem,"=");
             if(pair->value!=NULL){
-                for(const char *p=pair->value;*p!='\0';p++){
-                    failed|=da_add(sizeof(char),&mem,p);
-                }
+                failed|=confc_append_string(&mem,pair->value);
             }
             failed|=da_add(sizeof(char),&mem,"\n");
         }
     }
-    
+
     failed|=da_add(sizeof(char),&mem,"");
 
     if(failed){
@@ -1454,6 +1511,25 @@ void ini_write(FILE *fp,ini_t *file){
     }
 }
 
+static int ini_write_pieces(int fd,const char **piece,const size_t *size,size_t count){
+    for(size_t k=0,off=0;k<count;){
+        if(off==size[k]){
+            k++;
+            off=0;
+            continue;
+        }
+        ssize_t got=write(fd,piece[k]+off,size[k]-off);
+        if(got<=0){
+            if(got==-1&&errno==EINTR){
+                continue;
+            }
+            return 1;
+        }
+        off+=(size_t)got;
+    }
+    return 0;
+}
+
 void ini_write_fd(int fd,ini_t *file){
     if(file==NULL){
         confc_log_err("ini_write_fd: file is nullptr\n");
@@ -1467,20 +1543,8 @@ void ini_write_fd(int fd,ini_t *file){
             const char *piece[3]={"[",section->name,"]\n"};
             size_t size[3]={1,strlen(section->name),2};
 
-            for(size_t k=0,off=0;k<3;){
-                if(off==size[k]){
-                    k++;
-                    off=0;
-                    continue;
-                }
-                ssize_t got=write(fd,piece[k]+off,size[k]-off);
-                if(got<=0){
-                    if(got==-1&&errno==EINTR){
-                        continue;
-                    }
-                    return;
-                }
-                off+=got;
+            if(ini_write_pieces(fd,piece,size,3)!=0){
+                return;
             }
         }
 
@@ -1489,20 +1553,8 @@ void ini_write_fd(int fd,ini_t *file){
             const char *piece[4]={pair->key?pair->key:"","=",pair->value?pair->value:"","\n"};
             size_t size[4]={strlen(piece[0]),1,strlen(piece[2]),1};
 
-            for(size_t k=0,off=0;k<4;){
-                if(off==size[k]){
-                    k++;
-                    off=0;
-                    continue;
-                }
-                ssize_t got=write(fd,piece[k]+off,size[k]-off);
-                if(got<=0){
-                    if(got==-1&&errno==EINTR){
-                        continue;
-                    }
-                    return;
-                }
-                off+=got;
+            if(ini_write_pieces(fd,piece,size,4)!=0){
+                return;
             }
         }
     }
@@ -1570,7 +1622,7 @@ ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
 void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
     if(section==NULL||pair==NULL){
         confc_log_err("ini_add_pair: nullptr argument\n");
-        return ;
+        return;
     }
 
     const char *src_key=pair->key?pair->key:"";
@@ -1579,14 +1631,14 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
     p.key=malloc(strlen(src_key)+1);
     if(!p.key){
         confc_log_err("ini_add_pair: malloc %zu bytes failed: %s\n",(size_t)(strlen(src_key)+1),strerror(errno));
-        return ;
+        return;
     }
     strcpy(p.key,src_key);
     p.value=malloc(strlen(src_value)+1);
     if(!p.value){
         confc_log_err("ini_add_pair: malloc %zu bytes failed: %s\n",(size_t)(strlen(src_value)+1),strerror(errno));
         free(p.key);
-        return ;
+        return;
     }
     strcpy(p.value,src_value);
 
@@ -1596,11 +1648,11 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
             confc_log_err("ini_add_pair: malloc %zu bytes failed: %s\n",sizeof(ini_pair_t),strerror(errno));
             free(p.key);
             free(p.value);
-            return ;
+            return;
         }
         memcpy(&section->pairs[0],&p,sizeof(ini_pair_t));
         section->pair_size++;
-        return ;
+        return;
     }
 
     size_t l=0,r=section->pair_size-1;
@@ -1612,7 +1664,7 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
             free(section->pairs[mid].key);
             free(section->pairs[mid].value);
             memcpy(&section->pairs[mid],&p,sizeof(ini_pair_t));
-            return ;
+            return;
         }else if(res<0){
             l=mid+1;
         }else{
@@ -1624,7 +1676,7 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
         confc_log_err("ini_add_pair: realloc %zu bytes failed: %s\n",(size_t)((section->pair_size+1)*sizeof(ini_pair_t)),strerror(errno));
         free(p.key);
         free(p.value);
-        return ;
+        return;
     }
     section->pairs=pairs;
     memmove(&section->pairs[l+1],&section->pairs[l],(section->pair_size-l)*sizeof(ini_pair_t));
@@ -1822,37 +1874,33 @@ const char *ini_lookup_from_section(ini_section_t *section,const char *key){
     return NULL;
 }
 
-
-
-
 char *toml_take_string(toml_type_t *tp){
     if(tp==NULL||*tp!=TOML_STRING){
         return NULL;
     }
-    return ((toml_string_t*)tp)->str;
+    return ((toml_string_t *)tp)->str;
 }
 
 long toml_take_integer(toml_type_t *tp){
     if(tp==NULL||*tp!=TOML_INTEGER){
         return 0;
     }
-    return ((toml_integer_t*)tp)->v;
+    return ((toml_integer_t *)tp)->v;
 }
 
 double toml_take_float(toml_type_t *tp){
     if(tp==NULL||*tp!=TOML_FLOAT){
         return 0.0;
     }
-    return ((toml_float_t*)tp)->v;
+    return ((toml_float_t *)tp)->v;
 }
 
 int toml_take_boolean(toml_type_t *tp){
     if(tp==NULL||*tp!=TOML_BOOLEAN){
         return -1;
     }
-    return ((toml_boolean_t*)tp)->v;
+    return ((toml_boolean_t *)tp)->v;
 }
-
 
 toml_t toml_load(const char *filename){
     toml_t ret={TOML_TABLE,NULL,0};
@@ -1898,7 +1946,7 @@ toml_t toml_load(const char *filename){
 
 static void toml_free_value(toml_type_t *value){
     if(value==NULL){
-        return ;
+        return;
     }
 
     toml_type_t tp=*value;
@@ -1920,6 +1968,23 @@ static void toml_free_value(toml_type_t *value){
         free(table->pairs);
     }
     free(value);
+}
+
+static int toml_skip_line_continuation(const char *file,size_t *i){
+    size_t j=*i+1;
+    while(file[j]==' '||file[j]=='\t'||file[j]=='\r'){
+        j++;
+    }
+    if(file[j]!='\n'){
+        return 0;
+    }
+
+    j++;
+    while(file[j]==' '||file[j]=='\t'||file[j]=='\r'||file[j]=='\n'){
+        j++;
+    }
+    *i=j;
+    return 1;
 }
 
 /* 解析一个字符串字面量（基本/字面量/多行），返回 toml_string_t，失败返回 NULL */
@@ -1964,19 +2029,8 @@ static toml_type_t *toml_parse_string(const char *file,size_t *i){
 
         if(!literal&&file[i]=='\\'){
             /* 多行基本字符串的行尾反斜杠：吞掉换行及其后所有空白 */
-            if(multiline){
-                size_t j=i+1;
-                while(file[j]==' '||file[j]=='\t'||file[j]=='\r'){
-                    j++;
-                }
-                if(file[j]=='\n'){
-                    j++;
-                    while(file[j]==' '||file[j]=='\t'||file[j]=='\r'||file[j]=='\n'){
-                        j++;
-                    }
-                    i=j;
-                    continue;
-                }
+            if(multiline&&toml_skip_line_continuation(file,&i)){
+                continue;
             }
             size_t n=0;
             char *r=confc_ex_parse_esc_all(&file[i],&n);
@@ -2023,8 +2077,6 @@ static toml_type_t *toml_parse_string(const char *file,size_t *i){
 
 /* 值解析到这儿就算结束了：后面只剩空白、注释、行尾或者数组的分隔符 */
 #define toml_value_end(c) ((c)=='\0'||(c)=='\n'||(c)=='\r'||(c)==' '||(c)=='\t'||(c)=='#'||(c)==','||(c)==']')
-
-static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i);
 
 /* 解析一个值：字符串、数组、布尔、日期、整数、浮点 */
 static toml_type_t *toml_parse_value(const char *file,size_t *i){
@@ -2144,7 +2196,7 @@ static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i){
 #define i (*i)
 
     if(file[i]!='['){
-        return ;
+        return;
     }
     i++;
 
@@ -2282,7 +2334,7 @@ static int toml_parse_segment(const char *file,size_t *i,char **out){
     da_init(&seg);
     int failed=0;
     while(file[i]!='\0'&&file[i]!='.'&&file[i]!=']'&&file[i]!='='&&
-          file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='#'){
+        file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='#'){
         failed|=da_add(sizeof(char),&seg,&file[i]);
         i++;
     }
@@ -2299,6 +2351,93 @@ static int toml_parse_segment(const char *file,size_t *i,char **out){
     return 0;
 
 #undef i
+}
+
+static int toml_parse_header_end(const char *file,size_t *i,int aot){
+    if(file[*i]!=']'){
+        return 1;
+    }
+    (*i)++;
+    if(aot){
+        if(file[*i]!=']'){
+            return 1;
+        }
+        (*i)++;
+    }
+    return 0;
+}
+
+static toml_table_t *toml_append_array_table(toml_table_t *cur,char *last,toml_type_t *exist){
+    if(exist==NULL){
+        toml_array_t *arr=malloc(sizeof(toml_array_t));
+        if(arr!=NULL){
+            arr->tp=TOML_ARRAY_OF_TABLES;
+            arr->items=NULL;
+            arr->size=0;
+            toml_pair_t pair={.key=last,.value=(toml_type_t *)arr};
+            toml_add_pair(cur,&pair);
+            exist=toml_lookup_seg(cur,last,strlen(last));
+        }
+    }
+
+    if(exist!=NULL&&*exist==TOML_ARRAY_OF_TABLES){
+        /* [[name]]：往数组表里追加一个新元素 */
+        toml_array_t *arr=(toml_array_t *)exist;
+        toml_table_t *elem=toml_new_table();
+        if(elem!=NULL){
+            toml_type_t **items=realloc(arr->items,(arr->size+1)*sizeof(toml_type_t *));
+            if(items!=NULL){
+                arr->items=items;
+                arr->items[arr->size++]=(toml_type_t *)elem;
+                return elem;
+            }else{
+                confc_log_err("toml_parse_per_pair: realloc %zu bytes failed: %s\n",(size_t)((arr->size+1)*sizeof(toml_type_t *)),strerror(errno));
+                toml_free_value((toml_type_t *)elem);
+            }
+        }
+    }else if(exist!=NULL){
+        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-array value\n",last);
+    }
+    return NULL;
+}
+
+static toml_table_t *toml_open_table(toml_table_t *cur,char *last,toml_type_t *exist){
+    if(exist==NULL){
+        toml_table_t *sub=toml_new_table();
+        if(sub!=NULL){
+            toml_pair_t pair={.key=last,.value=(toml_type_t *)sub};
+            toml_add_pair(cur,&pair);
+            exist=toml_lookup_seg(cur,last,strlen(last));
+        }
+    }
+    if(exist!=NULL&&*exist==TOML_TABLE){
+        /* 重复表头：合并进已有的表，键按后写覆盖 */
+        return (toml_table_t *)exist;
+    }
+    if(exist!=NULL){
+        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-table value\n",last);
+    }
+    return NULL;
+}
+
+static toml_table_t *toml_header_target(toml_t *ret,char **segs,size_t size,int aot){
+    toml_table_t *cur=ret;
+    for(size_t k=0;k+1<size;k++){
+        cur=toml_descend(cur,segs[k],1);
+        if(cur==NULL){
+            break;
+        }
+    }
+    if(cur==NULL){
+        return NULL;
+    }
+
+    char *last=segs[size-1];
+    toml_type_t *exist=toml_lookup_seg(cur,last,strlen(last));
+    if(aot){
+        return toml_append_array_table(cur,last,exist);
+    }
+    return toml_open_table(cur,last,exist);
 }
 
 static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,int *now_detached,const char *file,size_t *i){
@@ -2351,18 +2490,7 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,int *now_de
             i++;
         }
         if(!bad){
-            if(file[i]!=']'){
-                bad=1;
-            }else{
-                i++;
-                if(aot){
-                    if(file[i]!=']'){
-                        bad=1;
-                    }else{
-                        i++;
-                    }
-                }
-            }
+            bad=toml_parse_header_end(file,&i,aot);
         }
         while(file[i]!='\0'&&file[i]!='\n'){
             i++;
@@ -2377,63 +2505,7 @@ static void toml_parse_per_pair(toml_t *ret,toml_table_t **now_table,int *now_de
 
         toml_table_t *target=NULL;
         if(!bad&&segs.size>0){
-            toml_table_t *cur=ret;
-            for(size_t k=0;k+1<segs.size;k++){
-                cur=toml_descend(cur,segs.arr[k],1);
-                if(cur==NULL){
-                    break;
-                }
-            }
-            if(cur!=NULL){
-                char *last=segs.arr[segs.size-1];
-                toml_type_t *exist=toml_lookup_seg(cur,last,strlen(last));
-                if(aot){
-                    if(exist==NULL){
-                        toml_array_t *arr=malloc(sizeof(toml_array_t));
-                        if(arr!=NULL){
-                            arr->tp=TOML_ARRAY_OF_TABLES;
-                            arr->items=NULL;
-                            arr->size=0;
-                            toml_pair_t pair={.key=last,.value=(toml_type_t *)arr};
-                            toml_add_pair(cur,&pair);
-                            exist=toml_lookup_seg(cur,last,strlen(last));
-                        }
-                    }
-                    if(exist!=NULL&&*exist==TOML_ARRAY_OF_TABLES){
-                        /* [[name]]：往数组表里追加一个新元素 */
-                        toml_array_t *arr=(toml_array_t *)exist;
-                        toml_table_t *elem=toml_new_table();
-                        if(elem!=NULL){
-                            toml_type_t **items=realloc(arr->items,(arr->size+1)*sizeof(toml_type_t *));
-                            if(items!=NULL){
-                                arr->items=items;
-                                arr->items[arr->size++]=(toml_type_t *)elem;
-                                target=elem;
-                            }else{
-                                confc_log_err("toml_parse_per_pair: realloc %zu bytes failed: %s\n",(size_t)((arr->size+1)*sizeof(toml_type_t *)),strerror(errno));
-                                toml_free_value((toml_type_t *)elem);
-                            }
-                        }
-                    }else if(exist!=NULL){
-                        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-array value\n",last);
-                    }
-                }else{
-                    if(exist==NULL){
-                        toml_table_t *sub=toml_new_table();
-                        if(sub!=NULL){
-                            toml_pair_t pair={.key=last,.value=(toml_type_t *)sub};
-                            toml_add_pair(cur,&pair);
-                            exist=toml_lookup_seg(cur,last,strlen(last));
-                        }
-                    }
-                    if(exist!=NULL&&*exist==TOML_TABLE){
-                        /* 重复表头：合并进已有的表，键按后写覆盖 */
-                        target=(toml_table_t *)exist;
-                    }else if(exist!=NULL){
-                        confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-table value\n",last);
-                    }
-                }
-            }
+            target=toml_header_target(ret,segs.arr,segs.size,aot);
         }else{
             confc_log_err("toml_parse_per_pair: bad table header\n");
         }
@@ -2554,7 +2626,7 @@ toml_t toml_load_from_memory(const char *file){
 
 void toml_unload(toml_t *file){
     if(file==NULL){
-        return ;
+        return;
     }
 
     for(size_t i=0;i<file->size;i++){
@@ -2630,7 +2702,6 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
     table->size++;
 }
 
-
 /* seg[0..len) 必须是十进制下标；越界或含非数字字符返回 NULL */
 static toml_type_t *toml_lookup_index(toml_array_t *arr,const char *seg,size_t len){
     if(arr==NULL||arr->items==NULL){
@@ -2701,7 +2772,6 @@ toml_type_t *toml_lookup_table(toml_table_t *table,const char *name){
     return NULL;
 }
 
-
 #ifndef DARRAY_H
 
 /* 动态数组头：不直接按具体元素类型去别名访问调用方的 darray_t(T)，
@@ -2710,7 +2780,7 @@ typedef struct {
     void *arr;
     size_t size;
     size_t real;
-} da_generic_t;
+}da_generic_t;
 
 static void da_load_header(const void *array,da_generic_t *header){
     memcpy(header,array,sizeof(*header));
