@@ -309,6 +309,7 @@ toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
 #endif
 
 static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i);
+static toml_type_t *toml_parse_inline_table(const char *file,size_t *i);
 
 #ifndef DARRAY_H
 
@@ -2075,16 +2076,21 @@ static toml_type_t *toml_parse_string(const char *file,size_t *i){
 #undef i
 }
 
-/* 值解析到这儿就算结束了：后面只剩空白、注释、行尾或者数组的分隔符 */
-#define toml_value_end(c) ((c)=='\0'||(c)=='\n'||(c)=='\r'||(c)==' '||(c)=='\t'||(c)=='#'||(c)==','||(c)==']')
+/* 值解析到这儿就算结束了：后面只剩空白、注释、行尾或数组/内联表的分隔符 */
+#define toml_value_end(c) ((c)=='\0'||(c)=='\n'||(c)=='\r'||(c)==' '||(c)=='\t'||(c)=='#'||(c)==','||(c)==']'||(c)=='}')
 
-/* 解析一个值：字符串、数组、布尔、日期、整数、浮点 */
+/* 解析一个值：字符串、数组、内联表、布尔、日期、整数、浮点 */
 static toml_type_t *toml_parse_value(const char *file,size_t *i){
 #define i (*i)
 
     /* 字符串 */
     if(file[i]=='\"'||file[i]=='\''){
         return toml_parse_string(file,&i);
+    }
+
+    /* 内联表 */
+    if(file[i]=='{'){
+        return toml_parse_inline_table(file,&i);
     }
 
     /* 数组 */
@@ -2349,6 +2355,119 @@ static int toml_parse_segment(const char *file,size_t *i,char **out){
     }
     *out=seg.arr;
     return 0;
+
+#undef i
+}
+
+static void toml_skip_inline_space(const char *file,size_t *i){
+    while(file[*i]==' '||file[*i]=='\t'||file[*i]=='\r'||file[*i]=='\n'){
+        (*i)++;
+    }
+}
+
+/* 把内联表的值接到 dotted key 的最后一段；失败时连值一起释放 */
+static int toml_add_inline_value(toml_table_t *table,char **segs,size_t size,toml_type_t *value){
+    toml_table_t *target=table;
+    for(size_t k=0;k+1<size;k++){
+        target=toml_descend(target,segs[k],1);
+        if(target==NULL){
+            toml_free_value(value);
+            return 1;
+        }
+    }
+    toml_pair_t pair={.key=segs[size-1],.value=value};
+    toml_add_pair(target,&pair);   /* 失败时也会释放 value */
+    return 0;
+}
+
+/* 解析内联表 { key = value,... }；键支持 dotted key，值递归交给 toml_parse_value */
+static toml_type_t *toml_parse_inline_table(const char *file,size_t *i){
+#define i (*i)
+    toml_table_t *table=toml_new_table();
+    if(table==NULL){
+        return NULL;
+    }
+    i++;
+
+    for(;;){
+        toml_skip_inline_space(file,&i);
+        if(file[i]=='}'){
+            i++;
+            return (toml_type_t *)table;
+        }
+
+        darray_t(char *) segs;
+        da_init(&segs);
+        int failed=0;
+        for(;;){
+            toml_skip_inline_space(file,&i);
+            char *seg=NULL;
+            if(toml_parse_segment(file,&i,&seg)!=0){
+                failed=1;
+                break;
+            }
+            if(da_add(sizeof(char *),&segs,&seg)!=0){
+                free(seg);
+                failed=1;
+                break;
+            }
+            toml_skip_inline_space(file,&i);
+            if(file[i]!='.'){
+                break;
+            }
+            i++;
+        }
+        if(segs.size==0){
+            failed=1;
+        }
+
+        if(!failed){
+            toml_skip_inline_space(file,&i);
+            if(file[i]!='='){
+                failed=1;
+            }else{
+                i++;
+            }
+        }
+
+        toml_type_t *value=NULL;
+        if(!failed){
+            toml_skip_inline_space(file,&i);
+            value=toml_parse_value(file,&i);
+            if(value==NULL){
+                failed=1;
+            }
+        }
+
+        if(!failed){
+            failed=toml_add_inline_value(table,segs.arr,segs.size,value);
+            value=NULL;   /* 所有权已交给表（失败时也会被释放） */
+        }
+
+        if(value!=NULL){
+            toml_free_value(value);
+        }
+        for(size_t k=0;k<segs.size;k++){
+            free(segs.arr[k]);
+        }
+        da_clear(&segs);
+        if(failed){
+            toml_free_value((toml_type_t *)table);
+            return NULL;
+        }
+
+        toml_skip_inline_space(file,&i);
+        if(file[i]==','){
+            i++;
+            continue;
+        }
+        if(file[i]=='}'){
+            i++;
+            return (toml_type_t *)table;
+        }
+        toml_free_value((toml_type_t *)table);
+        return NULL;
+    }
 
 #undef i
 }
