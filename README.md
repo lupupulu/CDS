@@ -174,12 +174,92 @@ char *s=confc_parse_esc_unicode("u4e2d");        /* -> "中"，调用者 free（
 - `1`：解析成功，但后面还有多余字符；
 - `2`：没解析出东西（不完整 / 非法）。
 
+## input.h
+
+终端行输入 / 按键处理。所有状态都装在一个 `input_buffer_t` 里，编辑函数（含插入）统一作用于它，可以在自定义按键回调里直接调用；不再依赖全局状态。
+
+```c
+#define INPUT_IMPLEMENTATION
+#include "input.h"
+
+input_buffer_t b;
+input_init(&b);          /* stdin/stdout、回显开、自动切换终端、内置按键表 */
+b.prompt="> ";
+if(input(&b)==0&&b.done){
+    printf("读到：%s\n",b.data.arr);
+}
+input_clear(&b);         /* 释放 data/history/echobuf 并恢复默认值 */
+```
+
+`input` 的返回值：`0` 成功（再看 `b.done` 判断是否读完整行）、`1` EOF（Ctrl-D 或读到文件尾）、`-1` 读错误。非 tty 时自动转调 `input_basic` 按行直读，不做编辑。行内容在 `b.data.arr`（`b.data.size` 不含结尾 `'\0'`）。
+
+### 缓冲区与按键
+
+`input_buffer_t` 主要字段：
+
+| 字段 | 含义 |
+|---|---|
+| `data` / `history` | 当前行 / 历史条目（动态数组头，`arr`/`size`/`real`） |
+| `in` / `out` | 输入 / 回显 fd，默认 `0` / `1` |
+| `pos` | 光标字节偏移 |
+| `prompt` | 提示串，`input` 开始时回显，可为 `NULL` |
+| `config` / `config_size` | 按键表，`NULL` 表示用内置默认表 |
+| `limit` / `limit_count` | 长度上限（`0` 不限）；`limit_count` 置位时按字符数而非字节数计 |
+| `echo` | 是否回显 |
+| `stream` | 处理完当前可读输入就返回（`done=0`），不阻塞等新字节 |
+| `auto_terminal` | `input` 前后自动切换终端 raw / 正常模式 |
+| `no_handle_char` | 不做按键分发，读到的字节原样插入 |
+| `done` | 本次 `input` 是否读完整行 |
+
+按键回调签名是 `void func(input_buffer_t *buffer)`，按键表元素为 `{const char *key; input_key_func func;}`。内置默认表沿用原有 emacs 风格绑定（Ctrl-A 行首、Ctrl-K 删到行尾、Ctrl-W 删前一词、方向键、Ctrl-左右跳词、上下键翻历史等）。
+
+可复用的编辑函数（都带 `input_` 前缀、第一个参数是 `input_buffer_t *`）：
+
+| 函数 | 说明 |
+|---|---|
+| `input_init` / `input_clear` | 默认初始化 / 释放并恢复默认 |
+| `input_set_mode` | 按 `IN_NO_ECHO` / `IN_NO_HANDLE_CHAR` 掩码设置 `echo` / `no_handle_char` |
+| `input_insert` | 在光标处插入 `len` 字节（受 `limit` 约束） |
+| `input_backspace` / `input_delete` | 删光标前 / 后一个字符 |
+| `input_left` / `input_right` | 光标左 / 右移一个字符 |
+| `input_to_start` / `input_to_end` | 跳到行首 / 行尾 |
+| `input_last_word` / `input_next_word` | 光标跳到上 / 下一个词 |
+| `input_clear_left` / `input_clear_right` | 删到行首 / 行尾 |
+| `input_clear_last_word` | 删前一个词 |
+| `input_last_history` / `input_next_history` | 翻上 / 下一条历史 |
+| `input_add_history` | 追加一条历史（字符串会被拷贝） |
+
+### readline 兼容
+
+定义 `INPUT_READLINE_COMPAT` 后启用，调用形式与 GNU readline 一致，并共用一个默认缓冲区 `input_readline_buffer` 缓存历史：
+
+```c
+#define INPUT_IMPLEMENTATION
+#define INPUT_READLINE_COMPAT
+#include "input.h"
+
+char *line=readline("> ");   /* malloc 出来的行，调用者 free；EOF 返回 NULL */
+if(line){
+    add_history(line);
+    free(line);
+}
+```
+
+`readline` / `add_history` 会占用这两个名字，不要和真正的 libreadline 同时链接。`input_readline_buffer` 是公开的 `extern`，可在首次调用后调整它的 `echo`、`limit`、`in`/`out` 等字段。
+
+### 已知限制
+
+- 多字节 / 宽字符编辑依赖 UTF-8 locale：程序需先 `setlocale(LC_ALL,"")`（内部用 `mbtowc`/`wcwidth`），否则按字节处理。
+- `stream` 模式只在取新字节前检查可读性；一个字符或按键序列读到一半时仍会阻塞等待后续字节。
+- 终端原始设置用单槽保存，切换 `in` fd 时重新读取；多个不同 fd 的缓冲区交替使用时不保证各自独立恢复。
+- 回显暂存缓冲 `echobuf` 由 `input` 按需分配、`input_clear` 释放；分配失败时退化为直接写出。
+
 ## 兼容性
 
 - 语言：**C99**（`gcc -std=c99 -pedantic-errors -Wall -Wextra` 通过）。没有用 GNU/C23 扩展（`0b...` 二进制字面量、`={}` 空初始化等都已避免）。
-- 平台：POSIX。实现里用到 `<unistd.h>`、`<fcntl.h>`、`<pwd.h>`（文件访问、`~user` 展开）。
+- 平台：POSIX。`confc.h` 实现里用到 `<unistd.h>`、`<fcntl.h>`、`<pwd.h>`（文件访问、`~user` 展开）；`input.h` 用到 `<unistd.h>`、`<termios.h>`、`<poll.h>`、`<wchar.h>`（终端模式、可读性检测、宽字符宽度）。
 - 不做 C++ 适配：C++ 里直接包含会因为 `malloc` 返回值需要转换而报错，如果要在 C++ 里用请自己包一层。
-- 可选依赖：`darray.h`（没有就用 `confc.h` 内置的最小实现）。
+- 可选依赖：`darray.h`（没有就用 `confc.h` / `input.h` 各自内置的最小实现）。
 
 ## 构建与测试
 
