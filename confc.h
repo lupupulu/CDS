@@ -289,6 +289,91 @@ void toml_add_pair(toml_table_t *table,toml_pair_t *pair);
 toml_type_t *toml_find(toml_t *file,const char *key);
 toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
 
+typedef enum {
+    /* 标量 */
+    YAML_NULL,
+    YAML_STRING,
+    YAML_INTEGER,
+    YAML_FLOAT,
+    YAML_BOOLEAN,
+    /* 集合 */
+    YAML_SEQUENCE,
+    YAML_MAPPING
+}yaml_type_t;
+
+typedef struct {
+    char *key;
+    yaml_type_t *value;
+}yaml_pair_t;
+
+/* yaml_take_*：类型匹配时取出对应的值，不匹配（或 tp 为 NULL）时返回
+   NULL / 0 / 0.0 / -1；取出的字符串仍归 YAML 树所有，不要 free */
+
+typedef struct {
+    yaml_type_t tp;
+    char *str;
+}yaml_string_t;
+char *yaml_take_string(yaml_type_t *tp);
+
+typedef struct {
+    yaml_type_t tp;
+    long v;
+}yaml_integer_t;
+long yaml_take_integer(yaml_type_t *tp);
+
+typedef struct {
+    yaml_type_t tp;
+    double v;
+}yaml_float_t;
+double yaml_take_float(yaml_type_t *tp);
+
+typedef struct {
+    yaml_type_t tp;
+    int v;
+}yaml_boolean_t;
+int yaml_take_boolean(yaml_type_t *tp);
+
+typedef struct {
+    yaml_type_t tp;
+    yaml_type_t **items;
+    size_t size;
+}yaml_sequence_t;
+
+typedef struct {
+    yaml_type_t tp;
+    yaml_pair_t *pairs;
+    size_t size;
+}yaml_mapping_t;
+
+/* 文档根可以是映射、序列或标量，所以单独包一层；空文档 root 为 NULL */
+typedef struct {
+    yaml_type_t *root;
+}yaml_t;
+
+yaml_t yaml_load(const char *filename);
+yaml_t yaml_load_from_memory(const char *file);
+void yaml_unload(yaml_t *file);
+
+/* key 会被拷贝；value 的所有权交给 mapping（重复键覆盖旧值，失败也会释放 value） */
+void yaml_add_pair(yaml_mapping_t *mapping,const char *key,yaml_type_t *value);
+
+/**
+ * @brief 按完整键名查找，key 形如 "a.b"、"items.0.name"。
+ *
+ * 当前节点是映射时按名字取键；是序列时这一级必须是十进制下标。
+ *
+ * @param[in] file yaml 文档
+ * @param[in] key  完整键名，'.' 分隔
+ * @return 对应的值；找不到返回 NULL
+ */
+yaml_type_t *yaml_find(yaml_t *file,const char *key);
+
+/* 取 mapping 下名字为 name 的子映射；不是映射时返回 NULL */
+yaml_type_t *yaml_lookup_mapping(yaml_mapping_t *mapping,const char *name);
+
+/* value 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空） */
+int yaml_is_null(yaml_type_t *tp);
+
 #ifdef CONFC_IMPLEMENTATION
 
 #include <stdio.h>
@@ -311,6 +396,19 @@ toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
 static void toml_parse_array(toml_array_t *arr,const char *file,size_t *i);
 static toml_type_t *toml_parse_inline_table(const char *file,size_t *i);
 
+typedef struct {
+    const char *file;
+    size_t i;
+}yaml_parser_t;
+
+static yaml_type_t *yaml_parse_node(yaml_parser_t *p,int col,int parent_indent);
+static yaml_type_t *yaml_parse_block(yaml_parser_t *p,int indent,int parent_indent);
+static yaml_type_t *yaml_parse_sequence(yaml_parser_t *p,int indent);
+static yaml_type_t *yaml_parse_mapping(yaml_parser_t *p,int indent);
+static yaml_type_t *yaml_parse_flow_value(yaml_parser_t *p);
+static yaml_type_t *yaml_parse_flow_seq(yaml_parser_t *p);
+static yaml_type_t *yaml_parse_flow_map(yaml_parser_t *p);
+
 #ifndef DARRAY_H
 
 #define darray_t(Tp) \
@@ -321,6 +419,7 @@ struct{\
 
 static inline int da_init(void *array);
 static inline int da_add(size_t tp_size,void *array,const void *buf);
+static inline int da_add_range(size_t tp_size,void *array,const void *buf,size_t n);
 static inline int da_clear(void *array);
 
 #endif
@@ -331,23 +430,19 @@ typedef darray_t(char) da_str;
 #endif
 
 static int confc_append_range(da_str *dst,const char *begin,const char *end){
-    int failed=0;
-    for(const char *p=begin;p<end;p++){
-        failed|=da_add(sizeof(char),dst,p);
+    if(end<=begin){
+        return 0;
     }
-    return failed;
+    return da_add_range(sizeof(char),dst,begin,(size_t)(end-begin));
 }
 
-static int confc_append_string(da_str *dst,const char *str){
-    return confc_append_range(dst,str,str+strlen(str));
-}
-
-static int confc_is_name_char(char c,int first){
-    if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||c=='_'){
-        return 1;
-    }
-    return !first&&c>='0'&&c<='9';
-}
+/* 路径变量名允许的字符；首位不能是数字，由调用处判断 */
+#define IS_LEGAL(c) (\
+    ((c)>='A'&&(c)<='Z')||\
+    ((c)>='a'&&(c)<='z')||\
+    ((c)>='0'&&(c)<='9')||\
+    (c)=='_'\
+)
 
 static const char *confc_lookup_home(const char *user,const char *user_end,da_str *name,int *failed){
     if(user_end==user){
@@ -382,11 +477,11 @@ static const char *confc_parse_path_variable(const char *pos,const char *end,con
         while(close<end&&*close!='}'){
             close++;
         }
-        if(close<=pos+2||close>=end||!confc_is_name_char(pos[2],1)){
+        if(close<=pos+2||close>=end||!IS_LEGAL(pos[2])||(pos[2]>='0'&&pos[2]<='9')){
             return next;
         }
         for(const char *p=pos+3;p<close;p++){
-            if(!confc_is_name_char(*p,0)){
+            if(!IS_LEGAL(*p)){
                 return next;
             }
         }
@@ -395,11 +490,11 @@ static const char *confc_parse_path_variable(const char *pos,const char *end,con
         return close+1;
     }
 
-    if(!confc_is_name_char(pos[1],1)){
+    if(!IS_LEGAL(pos[1])||(pos[1]>='0'&&pos[1]<='9')){
         return next;
     }
     const char *p=pos+2;
-    while(p<end&&confc_is_name_char(*p,0)){
+    while(p<end&&IS_LEGAL(*p)){
         p++;
     }
     *var=pos+1;
@@ -413,7 +508,7 @@ static char *confc_test_candidate(const da_str *dir,const char *target,da_str *c
     if(dir->arr[dir->size-1]!='/'){
         *failed|=da_add(sizeof(char),candidate,"/");
     }
-    *failed|=confc_append_string(candidate,target);
+    *failed|=confc_append_range(candidate,target,target+strlen(target));
     *failed|=da_add(sizeof(char),candidate,"");
     if(*failed){
         return NULL;
@@ -501,7 +596,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
 
             const char *home=confc_lookup_home(user,user_end,&name,&failed);
             if(home!=NULL&&home[0]!='\0'){
-                failed|=confc_append_string(&dir,home);
+                failed|=confc_append_range(&dir,home,home+strlen(home));
             }else{
                 /* 取不到家目录（如用户名不存在）时原样保留 */
                 failed|=da_add(sizeof(char),&dir,"~");
@@ -527,7 +622,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
             failed|=da_add(sizeof(char),&name,"");
             const char *value=failed?NULL:getenv(name.arr);
             if(value!=NULL){
-                failed|=confc_append_string(&dir,value);
+                failed|=confc_append_range(&dir,value,value+strlen(value));
             }
             pos=next;
         }
@@ -1324,10 +1419,11 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
         while(file[i]==' '){
             i++;
         }
+        const char *start=&file[i];
         while(file[i]!=']'&&file[i]!='\r'&&file[i]!='\0'){
-            da_add(sizeof(char),&key,&file[i]);
             i++;
         }
+        da_add_range(sizeof(char),&key,start,(size_t)(&file[i]-start));
         if(file[i]=='\r'||file[i]=='\0'){
             while(file[i]!='\n'&&file[i]!='\0'){
                 i++;
@@ -1354,10 +1450,11 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
         return;
     }
 
+    const char *key_start=&file[i];
     while(file[i]!='='&&file[i]!='#'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='\0'){
-        da_add(sizeof(char),&key,&file[i]);
         i++;
     }
+    da_add_range(sizeof(char),&key,key_start,(size_t)(&file[i]-key_start));
     if(key.size==0){
         /* 空键（例如 "=value"）：整行丢弃 */
         while(file[i]!='\n'&&file[i]!='\0'){
@@ -1379,10 +1476,11 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
     while(file[i]==' '){
         i++;
     }
+    const char *value_start=&file[i];
     while(file[i]!='#'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='\0'){
-        da_add(sizeof(char),&value,&file[i]);
         i++;
     }
+    da_add_range(sizeof(char),&value,value_start,(size_t)(&file[i]-value_start));
     while(value.size&&value.arr[value.size-1]==' '){
         value.size--;
     }
@@ -1457,18 +1555,18 @@ char *ini_write_to_memory(ini_t *file){
         ini_section_t *section=&file->sections[i];
         if(section->name!=NULL&&section->name[0]!='\0'){
             failed|=da_add(sizeof(char),&mem,"[");
-            failed|=confc_append_string(&mem,section->name);
+            failed|=confc_append_range(&mem,section->name,section->name+strlen(section->name));
             failed|=da_add(sizeof(char),&mem,"]");
             failed|=da_add(sizeof(char),&mem,"\n");
         }
         for(size_t j=0;j<section->pair_size;j++){
             ini_pair_t *pair=&section->pairs[j];
             if(pair->key!=NULL){
-                failed|=confc_append_string(&mem,pair->key);
+                failed|=confc_append_range(&mem,pair->key,pair->key+strlen(pair->key));
             }
             failed|=da_add(sizeof(char),&mem,"=");
             if(pair->value!=NULL){
-                failed|=confc_append_string(&mem,pair->value);
+                failed|=confc_append_range(&mem,pair->value,pair->value+strlen(pair->value));
             }
             failed|=da_add(sizeof(char),&mem,"\n");
         }
@@ -1801,9 +1899,7 @@ const char *ini_find(ini_t *file,const char *key){
 
         sec.size=0;
         int failed=0;
-        for(const char *p=key;p<dot;p++){
-            failed|=da_add(sizeof(char),&sec,p);
-        }
+        failed|=confc_append_range(&sec,key,dot);
         failed|=da_add(sizeof(char),&sec,"");
         if(failed){
             break;
@@ -2039,9 +2135,7 @@ static toml_type_t *toml_parse_string(const char *file,size_t *i){
                 i++;
                 continue;
             }
-            for(size_t k=0;r[k]!='\0';k++){
-                da_add(sizeof(char),&value,&r[k]);
-            }
+            da_add_range(sizeof(char),&value,r,strlen(r));
             free(r);
             i+=n;
             continue;
@@ -2339,16 +2433,18 @@ static int toml_parse_segment(const char *file,size_t *i,char **out){
     da_str seg;
     da_init(&seg);
     int failed=0;
+    const char *start=&file[i];
     while(file[i]!='\0'&&file[i]!='.'&&file[i]!=']'&&file[i]!='='&&
         file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='#'){
-        failed|=da_add(sizeof(char),&seg,&file[i]);
         i++;
     }
+    failed|=da_add_range(sizeof(char),&seg,start,(size_t)(&file[i]-start));
     if(seg.size==0||failed){
         da_clear(&seg);
         return 1;
     }
-    failed|=da_add(sizeof(char),&seg,"");
+    /* 结尾的 '\0' 也按范围追加，和上面走同一条扩容路径 */
+    failed|=da_add_range(sizeof(char),&seg,"",1);
     if(failed||seg.arr==NULL){
         da_clear(&seg);
         return 1;
@@ -2891,6 +2987,1487 @@ toml_type_t *toml_lookup_table(toml_table_t *table,const char *name){
     return NULL;
 }
 
+/* ---------- YAML ---------- */
+
+static void yaml_free_value(yaml_type_t *value){
+    if(value==NULL){
+        return;
+    }
+
+    yaml_type_t tp=*value;
+    if(tp==YAML_STRING){
+        free(((yaml_string_t *)value)->str);
+    }else if(tp==YAML_SEQUENCE){
+        yaml_sequence_t *seq=(yaml_sequence_t *)value;
+        for(size_t i=0;i<seq->size;i++){
+            yaml_free_value(seq->items[i]);
+        }
+        free(seq->items);
+    }else if(tp==YAML_MAPPING){
+        yaml_mapping_t *mapping=(yaml_mapping_t *)value;
+        for(size_t i=0;i<mapping->size;i++){
+            free(mapping->pairs[i].key);
+            yaml_free_value(mapping->pairs[i].value);
+        }
+        free(mapping->pairs);
+    }
+    free(value);
+}
+
+/* value 的所有权交给序列；失败时释放 value */
+static void yaml_sequence_append(yaml_sequence_t *seq,yaml_type_t *value){
+    if(seq==NULL||value==NULL){
+        yaml_free_value(value);
+        return;
+    }
+    yaml_type_t **items=realloc(seq->items,(seq->size+1)*sizeof(yaml_type_t *));
+    if(items==NULL){
+        confc_log_err("yaml_sequence_append: realloc %zu bytes failed: %s\n",(seq->size+1)*sizeof(yaml_type_t *),strerror(errno));
+        yaml_free_value(value);
+        return;
+    }
+    seq->items=items;
+    seq->items[seq->size++]=value;
+}
+
+/* key 会被拷贝；value 的所有权交给映射（重复键覆盖旧值，失败也会释放 value） */
+void yaml_add_pair(yaml_mapping_t *mapping,const char *key,yaml_type_t *value){
+    if(mapping==NULL||key==NULL){
+        yaml_free_value(value);
+        return;
+    }
+
+    char *copy=malloc(strlen(key)+1);
+    if(copy==NULL){
+        confc_log_err("yaml_add_pair: malloc %zu bytes failed: %s\n",strlen(key)+1,strerror(errno));
+        yaml_free_value(value);
+        return;
+    }
+    strcpy(copy,key);
+
+    if(value==NULL){
+        /* 只有键没有值（key: 后面没有内容）：补一个空值节点 */
+        value=malloc(sizeof(yaml_type_t));
+        if(value==NULL){
+            confc_log_err("yaml_add_pair: malloc %zu bytes failed: %s\n",sizeof(yaml_type_t),strerror(errno));
+            free(copy);
+            return;
+        }
+        *value=YAML_NULL;
+    }
+
+    for(size_t i=0;i<mapping->size;i++){
+        if(strcmp(mapping->pairs[i].key,copy)==0){
+            free(copy);
+            if(mapping->pairs[i].value!=value){
+                yaml_free_value(mapping->pairs[i].value);
+            }
+            mapping->pairs[i].value=value;
+            return;
+        }
+    }
+
+    yaml_pair_t *pairs=realloc(mapping->pairs,(mapping->size+1)*sizeof(yaml_pair_t));
+    if(pairs==NULL){
+        confc_log_err("yaml_add_pair: realloc %zu bytes failed: %s\n",(mapping->size+1)*sizeof(yaml_pair_t),strerror(errno));
+        free(copy);
+        yaml_free_value(value);
+        return;
+    }
+    mapping->pairs=pairs;
+    mapping->pairs[mapping->size].key=copy;
+    mapping->pairs[mapping->size].value=value;
+    mapping->size++;
+}
+
+static yaml_type_t *yaml_lookup_seg(yaml_mapping_t *mapping,const char *seg,size_t len){
+    if(mapping==NULL){
+        return NULL;
+    }
+    for(size_t i=0;i<mapping->size;i++){
+        const char *key=mapping->pairs[i].key;
+        if(strlen(key)==len&&memcmp(key,seg,len)==0){
+            return mapping->pairs[i].value;
+        }
+    }
+    return NULL;
+}
+
+/* seg[0..len) 必须是十进制下标；越界或含非数字字符返回 NULL */
+static yaml_type_t *yaml_lookup_index(yaml_sequence_t *seq,const char *seg,size_t len){
+    if(seq==NULL||seq->items==NULL){
+        return NULL;
+    }
+    size_t idx=0;
+    for(size_t k=0;k<len;k++){
+        char c=seg[k];
+        if(c<'0'||c>'9'){
+            return NULL;
+        }
+        size_t d=(size_t)(c-'0');
+        if(idx>(~(size_t)0-d)/10){
+            return NULL;
+        }
+        idx=idx*10+d;
+    }
+    if(idx>=seq->size){
+        return NULL;
+    }
+    return seq->items[idx];
+}
+
+char *yaml_take_string(yaml_type_t *tp){
+    if(tp==NULL||*tp!=YAML_STRING){
+        return NULL;
+    }
+    return ((yaml_string_t *)tp)->str;
+}
+
+long yaml_take_integer(yaml_type_t *tp){
+    if(tp==NULL||*tp!=YAML_INTEGER){
+        return 0;
+    }
+    return ((yaml_integer_t *)tp)->v;
+}
+
+double yaml_take_float(yaml_type_t *tp){
+    if(tp==NULL||*tp!=YAML_FLOAT){
+        return 0.0;
+    }
+    return ((yaml_float_t *)tp)->v;
+}
+
+int yaml_take_boolean(yaml_type_t *tp){
+    if(tp==NULL||*tp!=YAML_BOOLEAN){
+        return -1;
+    }
+    return ((yaml_boolean_t *)tp)->v;
+}
+
+int yaml_is_null(yaml_type_t *tp){
+    return tp==NULL||*tp==YAML_NULL;
+}
+
+yaml_type_t *yaml_find(yaml_t *file,const char *key){
+    if(file==NULL||key==NULL||key[0]=='\0'){
+        return NULL;
+    }
+
+    yaml_type_t *cur=file->root;
+    if(cur==NULL){
+        return NULL;
+    }
+
+    const char *p=key;
+    for(;;){
+        const char *dot=strchr(p,'.');
+        size_t len=dot?(size_t)(dot-p):strlen(p);
+        if(len==0){
+            return NULL;   /* 空段：开头/结尾/连续的 '.' */
+        }
+
+        if(*cur==YAML_MAPPING){
+            cur=yaml_lookup_seg((yaml_mapping_t *)cur,p,len);
+        }else if(*cur==YAML_SEQUENCE){
+            cur=yaml_lookup_index((yaml_sequence_t *)cur,p,len);
+        }else{
+            return NULL;   /* 标量值下面没有子键 */
+        }
+        if(cur==NULL){
+            return NULL;
+        }
+
+        if(dot==NULL){
+            return cur;
+        }
+        p=dot+1;
+    }
+}
+
+yaml_type_t *yaml_lookup_mapping(yaml_mapping_t *mapping,const char *name){
+    if(mapping==NULL||name==NULL){
+        return NULL;
+    }
+    yaml_type_t *v=yaml_lookup_seg(mapping,name,strlen(name));
+    if(v!=NULL&&*v==YAML_MAPPING){
+        return v;
+    }
+    return NULL;
+}
+
+static int yaml_is_space(char c){
+    return c==' '||c=='\t';
+}
+
+/* 找下一个内容行：跳过空行和整行注释，*pos 指向第一个非空白字符 */
+static int yaml_peek_line(yaml_parser_t *p,size_t *pos,int *indent){
+    size_t j=p->i;
+    for(;;){
+        size_t k=j;
+        int ind=0;
+        while(yaml_is_space(p->file[k])){
+            k++;
+            ind++;
+        }
+        if(p->file[k]=='\r'){
+            k++;
+        }
+        if(p->file[k]=='\n'){
+            j=k+1;
+            continue;
+        }
+        if(p->file[k]=='\0'){
+            return 0;
+        }
+        if(p->file[k]=='#'){
+            while(p->file[k]!='\0'&&p->file[k]!='\n'){
+                k++;
+            }
+            if(p->file[k]=='\n'){
+                k++;
+            }
+            j=k;
+            continue;
+        }
+        *pos=k;
+        *indent=ind;
+        return 1;
+    }
+}
+
+static int yaml_at_eol(const char *file,size_t pos){
+    char c=file[pos];
+    return c=='\0'||c=='\r'||c=='\n'||c=='#';
+}
+
+/* 跳过行尾空白、注释和换行；块标量之后已经在下一行行首时不做任何事 */
+static void yaml_finish_line(yaml_parser_t *p){
+    const char *file=p->file;
+    if(p->i>0&&file[p->i-1]=='\n'){
+        return;
+    }
+    while(yaml_is_space(file[p->i])){
+        p->i++;
+    }
+    if(file[p->i]=='#'){
+        while(file[p->i]!='\0'&&file[p->i]!='\n'){
+            p->i++;
+        }
+    }
+    if(file[p->i]=='\r'){
+        p->i++;
+    }
+    if(file[p->i]=='\n'){
+        p->i++;
+    }
+}
+
+static int yaml_column(const char *file,size_t pos){
+    size_t k=pos;
+    while(k>0&&file[k-1]!='\n'){
+        k--;
+    }
+    return (int)(pos-k);
+}
+
+static void yaml_trim_right(da_str *text){
+    while(text->size>0&&(text->arr[text->size-1]==' '||text->arr[text->size-1]=='\t')){
+        text->size--;
+    }
+}
+
+static int yaml_is_seq_entry(const char *file,size_t pos){
+    if(file[pos]!='-'){
+        return 0;
+    }
+    char c=file[pos+1];
+    return c=='\0'||c=='\r'||c=='\n'||c==' '||c=='\t';
+}
+
+/* 这一行是不是 "key:" 形式的映射条目；只看引号/标签之外的 ':' + 空白 */
+static int yaml_is_key_at(const char *file,size_t pos){
+    size_t j=pos;
+    if(file[j]=='['||file[j]=='{'){
+        return 0;   /* 流式集合，不是键 */
+    }
+    if(file[j]=='\"'||file[j]=='\''){
+        char q=file[j];
+        j++;
+        while(file[j]!='\0'&&file[j]!='\n'){
+            if(file[j]==q){
+                if(q=='\''&&file[j+1]=='\''){
+                    j+=2;
+                    continue;
+                }
+                j++;
+                break;
+            }
+            if(q=='\"'&&file[j]=='\\'&&file[j+1]!='\0'&&file[j+1]!='\n'){
+                j+=2;
+                continue;
+            }
+            j++;
+        }
+        if(j==0||file[j-1]!=q){
+            return 0;   /* 引号没闭合 */
+        }
+    }else{
+        while(file[j]!='\0'&&file[j]!='\n'&&file[j]!='\r'){
+            if(file[j]==':'&&(file[j+1]==' '||file[j+1]=='\t'||file[j+1]=='\0'||
+                file[j+1]=='\n'||file[j+1]=='\r')){
+                break;
+            }
+            if(file[j]=='#'&&(j==pos||file[j-1]==' '||file[j-1]=='\t')){
+                return 0;   /* 先遇到注释 */
+            }
+            j++;
+        }
+    }
+    while(file[j]==' '||file[j]=='\t'){
+        j++;
+    }
+    return file[j]==':'&&(file[j+1]==' '||file[j+1]=='\t'||file[j+1]=='\0'||
+        file[j+1]=='\n'||file[j+1]=='\r');
+}
+
+static void yaml_skip_flow_space(yaml_parser_t *p){
+    for(;;){
+        char c=p->file[p->i];
+        if(yaml_is_space(c)||c=='\r'||c=='\n'){
+            p->i++;
+            continue;
+        }
+        if(c=='#'){
+            while(p->file[p->i]!='\0'&&p->file[p->i]!='\n'){
+                p->i++;
+            }
+            continue;
+        }
+        break;
+    }
+}
+
+static int yaml_text_is(const char *str,size_t len,const char *lit){
+    return strlen(lit)==len&&memcmp(str,lit,len)==0;
+}
+
+static int yaml_parse_plain_int(const char *str,size_t len,long *out){
+    size_t k=0;
+    int neg=0;
+    if(k<len&&(str[k]=='+'||str[k]=='-')){
+        neg=(str[k]=='-');
+        k++;
+    }
+
+    int base=10;
+    if(k+1<len&&str[k]=='0'&&(str[k+1]=='x'||str[k+1]=='X')){
+        base=16;
+        k+=2;
+    }else if(k+1<len&&str[k]=='0'&&(str[k+1]=='o'||str[k+1]=='O')){
+        base=8;
+        k+=2;
+    }
+
+    unsigned long acc=0;
+    int overflow=0;
+    size_t digits=0;
+    while(k<len){
+        char c=str[k];
+        int d=-1;
+        if(c>='0'&&c<='9'){
+            d=c-'0';
+        }else if(base==16&&c>='a'&&c<='f'){
+            d=c-'a'+10;
+        }else if(base==16&&c>='A'&&c<='F'){
+            d=c-'A'+10;
+        }
+        if(d<0||d>=base){
+            return 0;
+        }
+        if(acc>(~(unsigned long)0-(unsigned long)d)/(unsigned long)base){
+            overflow=1;
+        }
+        acc=acc*(unsigned long)base+(unsigned long)d;
+        digits++;
+        k++;
+    }
+
+    if(digits==0||overflow){
+        return 0;
+    }
+    if(neg){
+        if(acc>(unsigned long)LONG_MAX+1UL){
+            return 0;
+        }
+        *out=(long)(0-acc);
+    }else{
+        if(acc>(unsigned long)LONG_MAX){
+            return 0;
+        }
+        *out=(long)acc;
+    }
+    return 1;
+}
+
+static int yaml_parse_plain_float(const char *str,size_t len,double *out){
+    size_t k=0;
+    int neg=0;
+    if(k<len&&(str[k]=='+'||str[k]=='-')){
+        neg=(str[k]=='-');
+        k++;
+    }
+
+    if(len-k==4&&(yaml_text_is(str+k,4,".inf")||yaml_text_is(str+k,4,".Inf")||yaml_text_is(str+k,4,".INF"))){
+        *out=neg?-INFINITY:INFINITY;
+        return 1;
+    }
+    if(len-k==4&&(yaml_text_is(str+k,4,".nan")||yaml_text_is(str+k,4,".NaN")||yaml_text_is(str+k,4,".NAN"))){
+        *out=NAN;
+        return 1;
+    }
+
+    size_t digits=0;
+    int dot=0;
+    int exp=0;
+    while(k<len&&str[k]>='0'&&str[k]<='9'){
+        k++;
+        digits++;
+    }
+    if(k<len&&str[k]=='.'){
+        dot=1;
+        k++;
+        while(k<len&&str[k]>='0'&&str[k]<='9'){
+            k++;
+            digits++;
+        }
+    }
+    if(digits==0){
+        return 0;
+    }
+    if(k<len&&(str[k]=='e'||str[k]=='E')){
+        exp=1;
+        k++;
+        if(k<len&&(str[k]=='+'||str[k]=='-')){
+            k++;
+        }
+        size_t edigits=0;
+        while(k<len&&str[k]>='0'&&str[k]<='9'){
+            k++;
+            edigits++;
+        }
+        if(edigits==0){
+            return 0;
+        }
+    }
+    if(k!=len||(!dot&&!exp)){
+        return 0;
+    }
+
+    char *buf=malloc(len+1);
+    if(buf==NULL){
+        confc_log_err("yaml_parse_plain_float: malloc %zu bytes failed: %s\n",len+1,strerror(errno));
+        return 0;
+    }
+    memcpy(buf,str,len);
+    buf[len]='\0';
+    *out=strtod(buf,NULL);
+    free(buf);
+    return 1;
+}
+
+static yaml_type_t *yaml_make_plain(const char *str,size_t len){
+    if(len==0||yaml_text_is(str,len,"~")||yaml_text_is(str,len,"null")||
+       yaml_text_is(str,len,"Null")||yaml_text_is(str,len,"NULL")){
+        yaml_type_t *value=malloc(sizeof(yaml_type_t));
+        if(value==NULL){
+            confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",sizeof(yaml_type_t),strerror(errno));
+            return NULL;
+        }
+        *value=YAML_NULL;
+        return value;
+    }
+
+    int bool_value=-1;
+    if(yaml_text_is(str,len,"true")||yaml_text_is(str,len,"True")||yaml_text_is(str,len,"TRUE")){
+        bool_value=1;
+    }else if(yaml_text_is(str,len,"false")||yaml_text_is(str,len,"False")||yaml_text_is(str,len,"FALSE")){
+        bool_value=0;
+    }
+    if(bool_value>=0){
+        yaml_boolean_t *value=malloc(sizeof(yaml_boolean_t));
+        if(value==NULL){
+            confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",sizeof(yaml_boolean_t),strerror(errno));
+            return NULL;
+        }
+        value->tp=YAML_BOOLEAN;
+        value->v=bool_value;
+        return (yaml_type_t *)value;
+    }
+
+    long iv=0;
+    if(yaml_parse_plain_int(str,len,&iv)){
+        yaml_integer_t *value=malloc(sizeof(yaml_integer_t));
+        if(value==NULL){
+            confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",sizeof(yaml_integer_t),strerror(errno));
+            return NULL;
+        }
+        value->tp=YAML_INTEGER;
+        value->v=iv;
+        return (yaml_type_t *)value;
+    }
+
+    double dv=0.0;
+    if(yaml_parse_plain_float(str,len,&dv)){
+        yaml_float_t *value=malloc(sizeof(yaml_float_t));
+        if(value==NULL){
+            confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",sizeof(yaml_float_t),strerror(errno));
+            return NULL;
+        }
+        value->tp=YAML_FLOAT;
+        value->v=dv;
+        return (yaml_type_t *)value;
+    }
+
+    yaml_string_t *value=malloc(sizeof(yaml_string_t));
+    if(value==NULL){
+        confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",sizeof(yaml_string_t),strerror(errno));
+        return NULL;
+    }
+    value->tp=YAML_STRING;
+    value->str=malloc(len+1);
+    if(value->str==NULL){
+        confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",len+1,strerror(errno));
+        free(value);
+        return NULL;
+    }
+    if(len>0){
+        memcpy(value->str,str,len);
+    }
+    value->str[len]='\0';
+    return (yaml_type_t *)value;
+}
+
+static int yaml_plain_stop(const char *file,size_t pos){
+    char c=file[pos];
+    if(c=='\0'||c=='\r'||c=='\n'){
+        return 1;
+    }
+    if(c=='#'&&(pos==0||file[pos-1]==' '||file[pos-1]=='\t'||file[pos-1]=='\n')){
+        return 1;
+    }
+    return 0;
+}
+
+/* 当前行之后的下一个内容行；*blanks 为中间空行数，注释行跳过。
+   都没有（到文件尾）返回 0 */
+static int yaml_peek_continuation(yaml_parser_t *p,size_t *pos,int *indent,size_t *blanks){
+    const char *file=p->file;
+    size_t j=p->i;
+
+    while(yaml_is_space(file[j])){
+        j++;
+    }
+    if(file[j]=='#'){
+        while(file[j]!='\0'&&file[j]!='\n'){
+            j++;
+        }
+    }
+    if(file[j]=='\r'){
+        j++;
+    }
+    if(file[j]!='\n'){
+        return 0;
+    }
+    j++;
+
+    *blanks=0;
+    for(;;){
+        size_t k=j;
+        int ind=0;
+        while(yaml_is_space(file[k])){
+            k++;
+            ind++;
+        }
+        if(file[k]=='\r'){
+            k++;
+        }
+        if(file[k]=='\n'){
+            (*blanks)++;
+            j=k+1;
+            continue;
+        }
+        if(file[k]=='\0'){
+            return 0;
+        }
+        if(file[k]=='#'){
+            while(file[k]!='\0'&&file[k]!='\n'){
+                k++;
+            }
+            if(file[k]=='\n'){
+                k++;
+            }
+            j=k;
+            continue;
+        }
+        *pos=k;
+        *indent=ind;
+        return 1;
+    }
+}
+
+static yaml_type_t *yaml_parse_plain(yaml_parser_t *p,int parent_indent){
+    const char *file=p->file;
+    da_str text;
+    da_init(&text);
+    int failed=0;
+
+    for(;;){
+        const char *start=&file[p->i];
+        while(!yaml_plain_stop(file,p->i)){
+            p->i++;
+        }
+        failed|=da_add_range(sizeof(char),&text,start,(size_t)(&file[p->i]-start));
+
+        /* 续行：比父节点缩进更深，且不是新的键或序列项；空行折成换行 */
+        size_t pos;
+        int ind;
+        size_t blanks=0;
+        if(!yaml_peek_continuation(p,&pos,&ind,&blanks)||ind<=parent_indent){
+            break;
+        }
+        if(yaml_is_seq_entry(file,pos)||yaml_is_key_at(file,pos)){
+            break;
+        }
+        yaml_trim_right(&text);
+        if(blanks>0){
+            for(size_t k=0;k<blanks;k++){
+                failed|=da_add(sizeof(char),&text,"\n");
+            }
+        }else{
+            failed|=da_add(sizeof(char),&text," ");
+        }
+        p->i=pos;
+    }
+
+    yaml_trim_right(&text);
+    failed|=da_add(sizeof(char),&text,"");
+    if(failed||text.arr==NULL){
+        da_clear(&text);
+        return NULL;   /* 分配失败；调用方会补一个空值节点 */
+    }
+
+    yaml_type_t *value=yaml_make_plain(text.arr,text.size-1);
+    da_clear(&text);
+    return value;
+}
+
+static yaml_type_t *yaml_parse_quoted(yaml_parser_t *p){
+    const char *file=p->file;
+    char q=file[p->i];
+    da_str text;
+    da_init(&text);
+    int failed=0;
+
+    p->i++;
+    for(;;){
+        char c=file[p->i];
+        if(c=='\0'){
+            break;
+        }
+        if(c==q){
+            if(q=='\''&&file[p->i+1]=='\''){
+                failed|=da_add(sizeof(char),&text,"'");
+                p->i+=2;
+                continue;
+            }
+            p->i++;
+            break;
+        }
+        if(q=='\"'&&c=='\\'){
+            char e=file[p->i+1];
+            if(e=='\0'){
+                break;
+            }
+            if(e=='\n'){
+                p->i+=2;
+                while(yaml_is_space(file[p->i])){
+                    p->i++;
+                }
+                continue;
+            }
+            if(e=='\r'&&file[p->i+2]=='\n'){
+                p->i+=3;
+                while(yaml_is_space(file[p->i])){
+                    p->i++;
+                }
+                continue;
+            }
+            if(e=='e'){
+                failed|=da_add(sizeof(char),&text,"\x1b");
+                p->i+=2;
+                continue;
+            }
+            if(e=='N'){
+                failed|=da_add(sizeof(char),&text,"\xc2\x85");
+                p->i+=2;
+                continue;
+            }
+            if(e=='_'){
+                failed|=da_add(sizeof(char),&text,"\xc2\xa0");
+                p->i+=2;
+                continue;
+            }
+            if(e=='L'){
+                failed|=da_add(sizeof(char),&text,"\xe2\x80\xa8");
+                p->i+=2;
+                continue;
+            }
+            if(e=='P'){
+                failed|=da_add(sizeof(char),&text,"\xe2\x80\xa9");
+                p->i+=2;
+                continue;
+            }
+            if(e=='u'||e=='U'){
+                size_t n=0;
+                char *utf8=confc_ex_parse_esc_unicode(&file[p->i+1],&n);
+                if(utf8==NULL){
+                    failed|=da_add(sizeof(char),&text,&e);
+                    p->i+=2;
+                    continue;
+                }
+                failed|=confc_append_range(&text,utf8,utf8+strlen(utf8));
+                free(utf8);
+                p->i+=1+n;
+                continue;
+            }
+
+            size_t n=0;
+            char ch=confc_ex_parse_esc(&file[p->i+1],&n);
+            if(ch!='\0'){
+                failed|=da_add(sizeof(char),&text,&ch);
+            }
+            p->i+=1+n;
+            continue;
+        }
+        if(c=='\n'||c=='\r'){
+            /* 折行：去掉行尾空白和下一行缩进，空行折成换行 */
+            yaml_trim_right(&text);
+            if(c=='\r'&&file[p->i+1]=='\n'){
+                p->i++;
+            }
+            p->i++;
+            while(yaml_is_space(file[p->i])){
+                p->i++;
+            }
+            size_t blanks=0;
+            while(file[p->i]=='\r'||file[p->i]=='\n'){
+                if(file[p->i]=='\r'){
+                    p->i++;
+                    continue;
+                }
+                p->i++;
+                blanks++;
+                while(yaml_is_space(file[p->i])){
+                    p->i++;
+                }
+            }
+            if(blanks>0){
+                for(size_t k=0;k<blanks;k++){
+                    failed|=da_add(sizeof(char),&text,"\n");
+                }
+            }else{
+                failed|=da_add(sizeof(char),&text," ");
+            }
+            continue;
+        }
+        failed|=da_add(sizeof(char),&text,&c);
+        p->i++;
+    }
+
+    failed|=da_add(sizeof(char),&text,"");
+    if(failed||text.arr==NULL){
+        da_clear(&text);
+        return NULL;
+    }
+
+    yaml_string_t *value=malloc(sizeof(yaml_string_t));
+    if(value==NULL){
+        confc_log_err("yaml_parse_quoted: malloc %zu bytes failed: %s\n",sizeof(yaml_string_t),strerror(errno));
+        da_clear(&text);
+        return NULL;
+    }
+    value->tp=YAML_STRING;
+    value->str=text.arr;
+    text.arr=NULL;   /* 缓冲区直接交给节点，不用再拷一份 */
+    da_clear(&text);
+    return (yaml_type_t *)value;
+}
+
+static int yaml_flow_plain_end(const char *file,size_t pos,int key_mode){
+    char c=file[pos];
+    if(c=='\0'||c=='\r'||c=='\n'||c==','||c==']'||c=='}'){
+        return 1;
+    }
+    if(c=='#'&&(pos==0||file[pos-1]==' '||file[pos-1]=='\t'||file[pos-1]=='\n')){
+        return 1;
+    }
+    if(c==':'&&(key_mode||file[pos+1]==' '||file[pos+1]=='\t'||file[pos+1]=='\0'||
+        file[pos+1]==','||file[pos+1]==']'||file[pos+1]=='}')){
+        return 1;
+    }
+    return 0;
+}
+
+static char *yaml_parse_flow_plain_text(yaml_parser_t *p,int key_mode){
+    const char *file=p->file;
+    da_str text;
+    da_init(&text);
+    int failed=0;
+    const char *start=&file[p->i];
+    while(!yaml_flow_plain_end(file,p->i,key_mode)){
+        p->i++;
+    }
+    failed|=da_add_range(sizeof(char),&text,start,(size_t)(&file[p->i]-start));
+    yaml_trim_right(&text);
+    failed|=da_add(sizeof(char),&text,"");
+    if(failed||text.arr==NULL){
+        da_clear(&text);
+        return NULL;
+    }
+    return text.arr;
+}
+
+static yaml_type_t *yaml_parse_flow_value(yaml_parser_t *p){
+    yaml_skip_flow_space(p);
+    char c=p->file[p->i];
+    if(c=='['){
+        return yaml_parse_flow_seq(p);
+    }
+    if(c=='{'){
+        return yaml_parse_flow_map(p);
+    }
+    if(c=='\''||c=='\"'){
+        return yaml_parse_quoted(p);
+    }
+
+    char *text=yaml_parse_flow_plain_text(p,0);
+    if(text==NULL){
+        return NULL;
+    }
+    yaml_type_t *value=yaml_make_plain(text,strlen(text));
+    free(text);
+    return value;
+}
+
+static yaml_type_t *yaml_parse_flow_seq(yaml_parser_t *p){
+    yaml_sequence_t *seq=malloc(sizeof(yaml_sequence_t));
+    if(seq==NULL){
+        confc_log_err("yaml_parse_flow_seq: malloc %zu bytes failed: %s\n",sizeof(yaml_sequence_t),strerror(errno));
+        return NULL;
+    }
+    seq->tp=YAML_SEQUENCE;
+    seq->items=NULL;
+    seq->size=0;
+
+    p->i++;   /* '[' */
+    for(;;){
+        yaml_skip_flow_space(p);
+        char c=p->file[p->i];
+        if(c==']'){
+            p->i++;
+            break;
+        }
+        if(c=='\0'){
+            break;
+        }
+        if(c==','){
+            p->i++;
+            continue;
+        }
+
+        yaml_sequence_append(seq,yaml_parse_flow_value(p));
+
+        yaml_skip_flow_space(p);
+        c=p->file[p->i];
+        if(c==','){
+            p->i++;
+            continue;
+        }
+        if(c==']'){
+            p->i++;
+            break;
+        }
+        if(c=='\0'){
+            break;
+        }
+        p->i++;   /* 宽松：跳过认不出的字符，保证前进 */
+    }
+    return (yaml_type_t *)seq;
+}
+
+static yaml_type_t *yaml_parse_flow_map(yaml_parser_t *p){
+    yaml_mapping_t *mapping=malloc(sizeof(yaml_mapping_t));
+    if(mapping==NULL){
+        confc_log_err("yaml_parse_flow_map: malloc %zu bytes failed: %s\n",sizeof(yaml_mapping_t),strerror(errno));
+        return NULL;
+    }
+    mapping->tp=YAML_MAPPING;
+    mapping->pairs=NULL;
+    mapping->size=0;
+
+    p->i++;   /* '{' */
+    for(;;){
+        yaml_skip_flow_space(p);
+        char c=p->file[p->i];
+        if(c=='}'){
+            p->i++;
+            break;
+        }
+        if(c=='\0'){
+            break;
+        }
+        if(c==','){
+            p->i++;
+            continue;
+        }
+
+        char *key=NULL;
+        if(c=='\"'||c=='\''){
+            yaml_type_t *k=yaml_parse_quoted(p);
+            if(k!=NULL){
+                key=((yaml_string_t *)k)->str;
+                ((yaml_string_t *)k)->str=NULL;
+                yaml_free_value(k);
+            }
+        }else{
+            key=yaml_parse_flow_plain_text(p,1);
+        }
+        if(key==NULL){
+            key=malloc(1);
+            if(key!=NULL){
+                key[0]='\0';
+            }
+        }
+
+        yaml_skip_flow_space(p);
+        yaml_type_t *item=NULL;
+        int has_value=0;
+        if(p->file[p->i]==':'){
+            p->i++;
+            yaml_skip_flow_space(p);
+            char c2=p->file[p->i];
+            if(c2!=','&&c2!='}'&&c2!='\0'){
+                item=yaml_parse_flow_value(p);
+                has_value=1;
+            }
+        }
+        if(!has_value){
+            /* {a} / {a: }：没有值，补一个空值节点 */
+            item=malloc(sizeof(yaml_type_t));
+            if(item==NULL){
+                confc_log_err("yaml_parse_flow_map: malloc %zu bytes failed: %s\n",sizeof(yaml_type_t),strerror(errno));
+            }else{
+                *item=YAML_NULL;
+            }
+        }
+        yaml_add_pair(mapping,key,item);
+        free(key);
+
+        yaml_skip_flow_space(p);
+        c=p->file[p->i];
+        if(c==','){
+            p->i++;
+            continue;
+        }
+        if(c=='}'){
+            p->i++;
+            break;
+        }
+        if(c=='\0'){
+            break;
+        }
+        p->i++;
+    }
+    return (yaml_type_t *)mapping;
+}
+
+static char *yaml_parse_key(yaml_parser_t *p){
+    const char *file=p->file;
+    char *key=NULL;
+
+    if(file[p->i]=='\"'||file[p->i]=='\''){
+        yaml_type_t *value=yaml_parse_quoted(p);
+        if(value==NULL){
+            return NULL;
+        }
+        key=((yaml_string_t *)value)->str;
+        ((yaml_string_t *)value)->str=NULL;
+        yaml_free_value(value);
+    }else{
+        da_str text;
+        da_init(&text);
+        int failed=0;
+        const char *start=&file[p->i];
+        while(file[p->i]!='\0'&&file[p->i]!='\n'&&file[p->i]!='\r'){
+            if(file[p->i]==':'&&(file[p->i+1]==' '||file[p->i+1]=='\t'||file[p->i+1]=='\0'||
+                file[p->i+1]=='\n'||file[p->i+1]=='\r')){
+                break;
+            }
+            p->i++;
+        }
+        failed|=da_add_range(sizeof(char),&text,start,(size_t)(&file[p->i]-start));
+        yaml_trim_right(&text);
+        if(text.size==0||failed){
+            da_clear(&text);
+            return NULL;
+        }
+        failed|=da_add(sizeof(char),&text,"");
+        if(failed){
+            da_clear(&text);
+            return NULL;
+        }
+        key=text.arr;
+    }
+
+    while(file[p->i]==' '||file[p->i]=='\t'){
+        p->i++;
+    }
+    if(file[p->i]!=':'){
+        free(key);
+        return NULL;
+    }
+    p->i++;
+    while(file[p->i]==' '||file[p->i]=='\t'){
+        p->i++;
+    }
+    return key;
+}
+
+static yaml_type_t *yaml_parse_value_block(yaml_parser_t *p,int parent_indent,int allow_same_indent_seq){
+    size_t pos;
+    int ind;
+    if(!yaml_peek_line(p,&pos,&ind)){
+        return NULL;
+    }
+    if(ind>parent_indent){
+        p->i=pos;
+        return yaml_parse_block(p,ind,parent_indent);
+    }
+    /* 映射的值可以写成和键同缩进的序列（key:\n- a），序列项不行 */
+    if(allow_same_indent_seq&&ind==parent_indent&&yaml_is_seq_entry(p->file,pos)){
+        p->i=pos;
+        return yaml_parse_sequence(p,ind);
+    }
+    return NULL;
+}
+
+static yaml_type_t *yaml_parse_mapping(yaml_parser_t *p,int indent){
+    const char *file=p->file;
+    yaml_mapping_t *mapping=malloc(sizeof(yaml_mapping_t));
+    if(mapping==NULL){
+        confc_log_err("yaml_parse_mapping: malloc %zu bytes failed: %s\n",sizeof(yaml_mapping_t),strerror(errno));
+        return NULL;
+    }
+    mapping->tp=YAML_MAPPING;
+    mapping->pairs=NULL;
+    mapping->size=0;
+
+    for(;;){
+        char *key=yaml_parse_key(p);
+        if(key==NULL){
+            break;
+        }
+
+        yaml_type_t *child=NULL;
+        if(yaml_at_eol(file,p->i)){
+            yaml_finish_line(p);
+            child=yaml_parse_value_block(p,indent,1);
+        }else{
+            child=yaml_parse_node(p,yaml_column(file,p->i),indent);
+            yaml_finish_line(p);
+        }
+        yaml_add_pair(mapping,key,child);
+        free(key);
+
+        size_t pos;
+        int ind;
+        if(!yaml_peek_line(p,&pos,&ind)||ind!=indent){
+            break;
+        }
+        if(yaml_is_seq_entry(file,pos)||!yaml_is_key_at(file,pos)){
+            break;
+        }
+        p->i=pos;
+    }
+    return (yaml_type_t *)mapping;
+}
+
+static yaml_type_t *yaml_parse_sequence(yaml_parser_t *p,int indent){
+    const char *file=p->file;
+    yaml_sequence_t *seq=malloc(sizeof(yaml_sequence_t));
+    if(seq==NULL){
+        confc_log_err("yaml_parse_sequence: malloc %zu bytes failed: %s\n",sizeof(yaml_sequence_t),strerror(errno));
+        return NULL;
+    }
+    seq->tp=YAML_SEQUENCE;
+    seq->items=NULL;
+    seq->size=0;
+
+    for(;;){
+        p->i++;   /* '-' */
+        while(yaml_is_space(file[p->i])){
+            p->i++;
+        }
+
+        yaml_type_t *child=NULL;
+        if(yaml_at_eol(file,p->i)){
+            yaml_finish_line(p);
+            child=yaml_parse_value_block(p,indent,0);
+        }else{
+            child=yaml_parse_node(p,yaml_column(file,p->i),indent);
+            yaml_finish_line(p);
+        }
+        yaml_sequence_append(seq,child);
+
+        size_t pos;
+        int ind;
+        if(!yaml_peek_line(p,&pos,&ind)||ind!=indent||!yaml_is_seq_entry(file,pos)){
+            break;
+        }
+        p->i=pos;
+    }
+    return (yaml_type_t *)seq;
+}
+
+/* 块标量 | 与 >：缩进指示符、chomping（- 去掉尾部换行，+ 保留） */
+static yaml_type_t *yaml_parse_block_scalar(yaml_parser_t *p,int parent_indent){
+    const char *file=p->file;
+    char style=file[p->i];
+    int chomp=0;
+    int explicit_indent=0;
+
+    p->i++;
+    while(file[p->i]!='\0'&&file[p->i]!='\n'&&file[p->i]!='\r'){
+        char c=file[p->i];
+        if(c=='-'&&chomp==0){
+            chomp=1;
+            p->i++;
+        }else if(c=='+'&&chomp==0){
+            chomp=2;
+            p->i++;
+        }else if(c>='1'&&c<='9'&&explicit_indent==0){
+            explicit_indent=c-'0';
+            p->i++;
+        }else if(c=='#'){
+            while(file[p->i]!='\0'&&file[p->i]!='\n'){
+                p->i++;
+            }
+            break;
+        }else{
+            p->i++;
+        }
+    }
+    yaml_finish_line(p);
+
+    size_t content_indent=0;
+    if(explicit_indent>0){
+        content_indent=(size_t)parent_indent+(size_t)explicit_indent;
+    }else{
+        /* 第一行非空白内容决定缩进；整块只有空白行时用第一个空白行的缩进 */
+        size_t j=p->i;
+        int found=0;
+        int any_blank=0;
+        size_t blank_indent=0;
+        while(file[j]!='\0'){
+            size_t k=j;
+            int ind=0;
+            while(yaml_is_space(file[k])){
+                k++;
+                ind++;
+            }
+            size_t line_end=k;
+            while(file[line_end]!='\0'&&file[line_end]!='\n'&&file[line_end]!='\r'){
+                line_end++;
+            }
+            if(line_end==k){
+                if(!any_blank){
+                    blank_indent=(size_t)ind;
+                    any_blank=1;
+                }
+            }else{
+                content_indent=(size_t)ind;
+                found=1;
+                break;
+            }
+            j=line_end;
+            if(file[j]=='\r'){
+                j++;
+            }
+            if(file[j]=='\n'){
+                j++;
+            }
+        }
+        if(!found){
+            content_indent=any_blank?blank_indent:(size_t)parent_indent+1;
+        }
+    }
+
+    da_str text;
+    da_init(&text);
+    int failed=0;
+    int started=0;
+    int prev_more=0;
+    size_t blanks=0;
+
+    for(;;){
+        if(file[p->i]=='\0'){
+            break;
+        }
+
+        size_t k=p->i;
+        int ind=0;
+        while(yaml_is_space(file[k])){
+            k++;
+            ind++;
+        }
+        size_t end=k;
+        while(file[end]!='\0'&&file[end]!='\n'&&file[end]!='\r'){
+            end++;
+        }
+        int blank=(end==k);
+        /* 缩进超过内容缩进的空白行：多出的空格算内容（和 PyYAML 一致） */
+        if(blank&&(size_t)ind>content_indent){
+            blank=0;
+        }
+        if(!blank&&(size_t)ind<content_indent){
+            break;   /* 缩进不够，块标量结束 */
+        }
+
+        if(blank){
+            blanks++;
+        }else{
+            int more=((size_t)ind>content_indent);
+            if(started){
+                if(style=='|'){
+                    for(size_t t=0;t<blanks+1;t++){
+                        failed|=da_add(sizeof(char),&text,"\n");
+                    }
+                }else if(more||prev_more){
+                    for(size_t t=0;t<blanks+1;t++){
+                        failed|=da_add(sizeof(char),&text,"\n");
+                    }
+                }else if(blanks==0){
+                    failed|=da_add(sizeof(char),&text," ");
+                }else{
+                    for(size_t t=0;t<blanks;t++){
+                        failed|=da_add(sizeof(char),&text,"\n");
+                    }
+                }
+            }else if(blanks>0){
+                for(size_t t=0;t<blanks;t++){
+                    failed|=da_add(sizeof(char),&text,"\n");
+                }
+            }
+
+            size_t t=content_indent;
+            while(file[p->i+t]!='\0'&&file[p->i+t]!='\n'&&file[p->i+t]!='\r'){
+                t++;
+            }
+            failed|=da_add_range(sizeof(char),&text,&file[p->i+content_indent],t-content_indent);
+            started=1;
+            prev_more=more;
+            blanks=0;
+        }
+
+        p->i=end;
+        if(file[p->i]=='\r'){
+            p->i++;
+        }
+        if(file[p->i]=='\n'){
+            p->i++;
+        }
+    }
+
+    if(started){
+        if(chomp==2){
+            for(size_t t=0;t<blanks+1;t++){
+                failed|=da_add(sizeof(char),&text,"\n");
+            }
+        }else if(chomp==0){
+            failed|=da_add(sizeof(char),&text,"\n");
+        }
+    }else if(chomp==2){
+        for(size_t t=0;t<blanks;t++){
+            failed|=da_add(sizeof(char),&text,"\n");
+        }
+    }
+
+    failed|=da_add(sizeof(char),&text,"");
+    if(failed||text.arr==NULL){
+        da_clear(&text);
+        return NULL;
+    }
+
+    yaml_string_t *value=malloc(sizeof(yaml_string_t));
+    if(value==NULL){
+        confc_log_err("yaml_parse_block_scalar: malloc %zu bytes failed: %s\n",sizeof(yaml_string_t),strerror(errno));
+        da_clear(&text);
+        return NULL;
+    }
+    value->tp=YAML_STRING;
+    value->str=text.arr;
+    text.arr=NULL;   /* 缓冲区直接交给节点，不用再拷一份 */
+    da_clear(&text);
+    return (yaml_type_t *)value;
+}
+
+static yaml_type_t *yaml_parse_node(yaml_parser_t *p,int col,int parent_indent){
+    const char *file=p->file;
+    char c=file[p->i];
+    if(c=='['){
+        return yaml_parse_flow_seq(p);
+    }
+    if(c=='{'){
+        return yaml_parse_flow_map(p);
+    }
+    if(c=='\''||c=='\"'){
+        return yaml_parse_quoted(p);
+    }
+    if(c=='|'||c=='>'){
+        return yaml_parse_block_scalar(p,parent_indent);
+    }
+    if(yaml_is_seq_entry(file,p->i)){
+        return yaml_parse_sequence(p,col);
+    }
+    if(yaml_is_key_at(file,p->i)){
+        return yaml_parse_mapping(p,col);
+    }
+    return yaml_parse_plain(p,parent_indent);
+}
+
+static yaml_type_t *yaml_parse_block(yaml_parser_t *p,int indent,int parent_indent){
+    const char *file=p->file;
+    if(yaml_is_seq_entry(file,p->i)){
+        return yaml_parse_sequence(p,indent);
+    }
+    if(yaml_is_key_at(file,p->i)){
+        return yaml_parse_mapping(p,indent);
+    }
+    return yaml_parse_node(p,indent,parent_indent);
+}
+
+static yaml_type_t *yaml_parse_document(yaml_parser_t *p){
+    const char *file=p->file;
+    size_t pos;
+    int ind;
+
+    /* 跳过 %YAML 之类的指令行 */
+    for(;;){
+        if(!yaml_peek_line(p,&pos,&ind)){
+            return NULL;
+        }
+        if(file[pos]!='%'){
+            break;
+        }
+        while(file[p->i]!='\0'&&file[p->i]!='\n'){
+            p->i++;
+        }
+        if(file[p->i]=='\n'){
+            p->i++;
+        }
+    }
+
+    p->i=pos;
+    /* 可选的文档开始 '---'，后面可以跟同一行的内容 */
+    if(ind==0&&file[pos]=='-'&&file[pos+1]=='-'&&file[pos+2]=='-'&&
+       (file[pos+3]=='\0'||file[pos+3]=='\r'||file[pos+3]=='\n'||file[pos+3]==' '||file[pos+3]=='\t')){
+        p->i=pos+3;
+        while(yaml_is_space(file[p->i])){
+            p->i++;
+        }
+        if(yaml_at_eol(file,p->i)){
+            yaml_finish_line(p);
+            if(!yaml_peek_line(p,&pos,&ind)){
+                return NULL;
+            }
+            p->i=pos;
+        }
+    }
+
+    if(ind==0&&file[p->i]=='.'&&file[p->i+1]=='.'&&file[p->i+2]=='.'&&
+       (file[p->i+3]=='\0'||file[p->i+3]=='\r'||file[p->i+3]=='\n'||file[p->i+3]==' '||file[p->i+3]=='\t')){
+        return NULL;   /* 只有文档结束标记 */
+    }
+
+    yaml_type_t *root=yaml_parse_block(p,yaml_column(file,p->i),-1);
+
+    /* 多文档：只保留第一个，后面的内容忽略 */
+    if(yaml_peek_line(p,&pos,&ind)&&ind==0&&file[pos]=='-'&&file[pos+1]=='-'&&file[pos+2]=='-'){
+        confc_log_err("yaml_load: only the first document is parsed, the rest is ignored\n");
+    }
+    return root;
+}
+
+yaml_t yaml_load(const char *filename){
+    yaml_t ret={NULL};
+    if(filename==NULL){
+        return ret;
+    }
+    int fd=open(filename,O_RDONLY);
+    if(fd==-1){
+        return ret;
+    }
+
+    struct stat status;
+    if(fstat(fd,&status)!=0){
+        close(fd);
+        return ret;
+    }
+    char *mem=malloc(status.st_size+1);
+    if(!mem){
+        confc_log_err("yaml_load: malloc %zu bytes failed: %s\n",(size_t)(status.st_size+1),strerror(errno));
+        close(fd);
+        return ret;
+    }
+    ssize_t got=0;
+    while(got<(ssize_t)status.st_size){
+        ssize_t n=read(fd,mem+got,status.st_size-got);
+        if(n<=0){
+            if(n==-1&&errno==EINTR){
+                continue;
+            }
+            break;
+        }
+        got+=n;
+    }
+    close(fd);
+
+    mem[got]='\0';
+    ret=yaml_load_from_memory(mem);
+    free(mem);
+    return ret;
+}
+
+yaml_t yaml_load_from_memory(const char *file){
+    yaml_t ret={NULL};
+    if(file==NULL){
+        return ret;
+    }
+    yaml_parser_t p;
+    p.file=file;
+    p.i=0;
+    ret.root=yaml_parse_document(&p);
+    return ret;
+}
+
+void yaml_unload(yaml_t *file){
+    if(file==NULL){
+        return;
+    }
+    yaml_free_value(file->root);
+    file->root=NULL;
+}
+
 #ifndef DARRAY_H
 
 /* 动态数组头：不直接按具体元素类型去别名访问调用方的 darray_t(T)，
@@ -2932,6 +4509,31 @@ int da_add(size_t tp_size,void *array,const void *buf){
     return 0;
 }
 
+int da_add_range(size_t tp_size,void *array,const void *buf,size_t n){
+    da_generic_t header;
+    da_load_header(array,&header);
+    if(n==0){
+        return 0;
+    }
+    if(n>~(size_t)0-header.size){
+        confc_log_err("da_add_range: size overflow\n");
+        return 127;
+    }
+    if(header.size+n>header.real){
+        void *p=realloc(header.arr,(header.size+n)*tp_size);
+        if(!p){
+            confc_log_err("da_add_range: realloc %zu bytes failed: %s\n",(header.size+n)*tp_size,strerror(errno));
+            return 127;
+        }
+        header.arr=p;
+        header.real=header.size+n;
+    }
+    memcpy((char *)header.arr+header.size*tp_size,buf,n*tp_size);
+    header.size+=n;
+    da_store_header(array,&header);
+    return 0;
+}
+
 int da_clear(void *array){
     da_generic_t header;
     da_load_header(array,&header);
@@ -2944,6 +4546,7 @@ int da_clear(void *array){
 
 #undef confc_log_err
 #undef toml_value_end
+#undef IS_LEGAL
 
 #endif
 

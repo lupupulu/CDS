@@ -4,7 +4,7 @@
 
 | 头文件 | 内容 |
 |---|---|
-| `confc.h` | INI / TOML 配置的解析、查找与写出；路径查找、转义解析、字符串→数字/日期转换 |
+| `confc.h` | INI / TOML / YAML 配置的解析与查找（INI 支持写出）；路径查找、转义解析、字符串→数字/日期转换 |
 | `darray.h` | 动态数组（`da_*`），`confc.h` 会优先使用它 |
 | `input.h` | 终端行输入 / 按键处理 |
 | `bitmap.h` | 位图 |
@@ -35,6 +35,7 @@
 - **无外部依赖**：只用标准库和少量 POSIX 接口（见"兼容性"）。
 - **INI**：读文件 / 从内存解析 / 写出（`FILE*`、`fd`、内存三选一）/ 增删改查；section 与 pair 都保持**有序**，查找走二分；`ini_find` 支持完整键名（`"a.b"`、`"a.b.c"`）。
 - **TOML**：嵌套表、数组表（`[[x]]`）、内联表（`{ key = value }`）、数组（可嵌套）、基本/字面量/多行字符串、整数、浮点、布尔、日期时间；`toml_find` 按完整键名（`"a.b.c"`）逐级查找，走二分。
+- **YAML**：块/流式映射与序列、多行与块标量（`|` / `>`）、单/双引号转义、注释、文档标记；隐式类型按 YAML 1.2 core schema；`yaml_find` 按完整键名（`"a.b.0.c"`）查找。
 - **工具**：`confc_find_path`（支持 `~`、`~user`、`$VAR`、`${VAR}`）、转义解析（含 `\uXXXX` / `\UXXXXXXXX`）、字符串→整数/浮点/日期（宽松 / 严格两种模式）。
 
 ### INI
@@ -150,6 +151,87 @@ typedef toml_table_t toml_t;   /* 根就是一张表 */
 - 键名本身带 `.`（引号键/引号表名，如 `["a.b"]`）时，`toml_find` 的点号路径会把它拆开而无法定位，需要用 `toml_lookup_table` 或手动遍历 `pairs`。
 - 同名表/键重复出现时比标准宽松：重复表头**合并**进已有表，重复键按"后写覆盖"处理，会打一条 `confc_log_err`。
 - 内联表解析也比 TOML 1.0 宽松：允许键值之间换行和尾逗号。
+
+### YAML
+
+```c
+yaml_t d=yaml_load("config.yaml");
+
+/* 文档根可以是映射、序列或标量；yaml_find 的 key 是完整键名，'.' 分隔 */
+yaml_type_t *v=yaml_find(&d,"server.host");
+if(v!=NULL&&*v==YAML_STRING){
+    printf("host = %s\n",yaml_take_string(v));
+}
+
+/* 序列：这一级用十进制下标 */
+long port=yaml_take_integer(yaml_find(&d,"servers.0.port"));
+
+/* 缺键和空值都算空 */
+if(yaml_is_null(yaml_find(&d,"debug"))){
+    printf("debug 未设置\n");
+}
+
+yaml_unload(&d);
+```
+
+结构（各值的第一个字段都是 `yaml_type_t tp`）：
+
+```c
+typedef enum {
+    /* 标量 */
+    YAML_NULL, YAML_STRING, YAML_INTEGER, YAML_FLOAT, YAML_BOOLEAN,
+    /* 集合 */
+    YAML_SEQUENCE, YAML_MAPPING
+} yaml_type_t;
+
+typedef struct { char *key; yaml_type_t *value; } yaml_pair_t;
+typedef struct { yaml_type_t tp; char *str; } yaml_string_t;
+typedef struct { yaml_type_t tp; long v; } yaml_integer_t;
+typedef struct { yaml_type_t tp; double v; } yaml_float_t;
+typedef struct { yaml_type_t tp; int v; } yaml_boolean_t;
+typedef struct { yaml_type_t tp; yaml_type_t **items; size_t size; } yaml_sequence_t;
+typedef struct { yaml_type_t tp; yaml_pair_t *pairs; size_t size; } yaml_mapping_t;
+
+typedef struct { yaml_type_t *root; } yaml_t;   /* 空文档 root 为 NULL */
+```
+
+映射的 `pairs` 保持文档里的**出现顺序**（重复键后写覆盖，位置不变）。
+
+| 函数 | 说明 |
+|---|---|
+| `yaml_load` / `yaml_load_from_memory` | 读文件 / 从内存解析（只取第一个文档） |
+| `yaml_unload` | 递归释放 |
+| `yaml_add_pair` | 往映射里加键值：key 会被拷贝，value 的所有权交给映射（重复键覆盖旧值；value 传 `NULL` 时补一个空值节点） |
+| `yaml_find` | 按完整键名查找（`"a.b"`、`"servers.0.port"`）；当前节点是序列时这一级必须是十进制下标 |
+| `yaml_lookup_mapping` | 取映射下名字为 name 的子映射，不是映射返回 `NULL` |
+| `yaml_take_string` / `yaml_take_integer` / `yaml_take_float` / `yaml_take_boolean` | 类型匹配时取出对应的值，不匹配（或传 `NULL`）返回 `NULL` / `0` / `0.0` / `-1`；字符串仍归树所有，不要 `free` |
+| `yaml_is_null` | `NULL` 或 `YAML_NULL` 返回 1（缺键和空值都算空） |
+
+手动搭树（value 的所有权交给映射，之后由 `yaml_unload` 统一释放）：
+
+```c
+yaml_mapping_t *root=(yaml_mapping_t *)d.root;
+yaml_integer_t *n=malloc(sizeof(yaml_integer_t));
+n->tp=YAML_INTEGER;
+n->v=42;
+yaml_add_pair(root,"answer",(yaml_type_t *)n);
+```
+
+#### 支持范围
+
+- 块映射 / 块序列（含 `- key: value`、`-` 单独一行接缩进块、`key:` 后接同缩进的序列）、流式 `[...]` / `{...}`（可跨行、可嵌套、可尾逗号）；
+- 标量：普通标量（多行折叠，空行折成换行）、单引号（`''` 转义）、双引号（`\n` `\t` `\xHH` `\uXXXX` `\UXXXXXXXX`、YAML 专有的 `\e` `\N` `\_` `\L` `\P`、行尾 `\` 续行）、块标量 `|` / `>`（可带缩进指示符和 `-` / `+` chomping）；
+- 注释 `#`、`---` / `...` 文档标记、`%YAML` 指令行（跳过）、CRLF；
+- 隐式类型按 **YAML 1.2 core schema**：`null`/`~`、`true`/`false`（含大小写变体）、十进制 / `0x` / `0o` 整数、带小数点或指数的浮点、`.inf` / `.nan`；其余都是字符串。`yes` / `no` / `on` / `off`、`1_000`、`07:32:00` 这类都按字符串处理（和 YAML 1.1 的常见实现不同）。十进制整数允许前导零，按十进制解释（`0777` 是 777，不按 1.1 的八进制）。
+
+#### 已知限制
+
+- **锚点/别名**（`&a`、`*a`）和 **合并键**（`<<`）不支持：`&a` / `*a` 当普通标量，`<<` 当普通键。
+- **多文档**只解析第一个，后面的内容忽略（会打一条 `confc_log_err`）。
+- 显式标签（`!!str`、`!foo`）、复杂键（`? key`）不支持。
+- 映射键一律按字符串处理（`null:`、`true:`、`1:` 这类非字符串键保留原文，和 PyYAML 的 `None` / `True` / `1` 不同）。
+- 键名本身带 `.` 时，`yaml_find` 的点号路径会把它拆开而无法定位，需要手动遍历 `pairs`。
+- 不做时间戳隐式类型（`2020-01-01` 是字符串）；同一层里重复键按"后写覆盖"处理，比标准宽松。
 
 ### 工具函数
 
@@ -276,6 +358,8 @@ gcc -std=c99 -fsanitize=address,undefined -g -I. -o t t.c && ./t
 ```
 
 开发时用 Python 的 `tomllib` 做过对照：把解析结果拍平成 `路径<TAB>类型<TAB>值` 和 `tomllib` 逐节点 diff。语料包括 `Cargo.toml`、`Cargo.lock`、多个 `pyproject.toml`、`languages.toml` 等真实配置文件，以及官方 `inline-table` 有效用例；除上面列出的"本地时间""带点键查找"两类外都能对上。
+
+YAML 侧和 PyYAML 对照（对照脚本把 PyYAML 的隐式类型配置成与这里一致的 YAML 1.2 规则）：本机 230 个真实 `.yaml` / `.yml` 里，除锚点/别名、非字符串键这几类已知限制外都能对上。
 
 ## 许可
 
