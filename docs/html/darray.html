@@ -1,0 +1,43 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>darray.h - dynamic array</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html" class="current">darray.h</a><a href="input.html">input.h</a><a href="bitmap.html">bitmap.h</a></span></div></div>
+<div class="wrap">
+<div class="pagehead">
+<h1>darray.h</h1>
+<p class="subtitle">泛型动态数组</p>
+<p class="lead">用 <code>darray_t(T)</code> 声明数组头，所有操作都通过 <code>da_*</code> 完成；元素类型只以 <code>sizeof(T)</code> 的形式传入，因此不需要为每种类型生成代码。</p>
+<ul class="tips">
+<li>典型用法：<code>darray_t(int) a; da_init(&amp;a);</code> 然后 <code>da_add(sizeof(int), &amp;a, &amp;v);</code>。</li>
+<li>分配失败时返回 <code>127</code>，调用者要检查返回值。</li>
+<li><code>fake_</code> 开头的函数只做容量收缩，不减少元素数：<code>da_fake_clear</code> 只把 size 置 0，保留底层内存。</li>
+<li>同一份代码需要定义 <code>DARRAY_IMPLEMENTATION</code>（一个 .c 文件）。</li>
+</ul>
+</div>
+<div class="toc"><strong>本页</strong>
+<a href="#functions">函数 <span class="count">11</span></a>
+<a href="#macros">宏 <span class="count">1</span></a>
+</div>
+<h2 id="functions">函数 <span class="count">11</span></h2>
+<div class="fn" id="fn-da_init"><div class="fn-head"><a class="anchor" href="#fn-da_init">#</a><code class="name">da_init</code></div><pre class="sig">int da_init(void *array);</pre><div class="brief"><p>把数组头清零（arr=NULL，size=0，real=0）；返回 0。</p></div></div>
+<div class="fn" id="fn-da_add"><div class="fn-head"><a class="anchor" href="#fn-da_add">#</a><code class="name">da_add</code></div><pre class="sig">int da_add(size_t tp_size, void *array, const void *buf);</pre><div class="brief"><p>尾部追加一个元素；容量不足时按 3/2 增长。成功返回 0，分配失败返回 127。</p></div></div>
+<div class="fn" id="fn-da_add_range"><div class="fn-head"><a class="anchor" href="#fn-da_add_range">#</a><code class="name">da_add_range</code></div><pre class="sig">int da_add_range(size_t tp_size, void *array, const void *buf, size_t n);</pre><div class="brief"><p>尾部追加 n 个元素。成功 0；分配失败或 size 溢出返回 127。</p></div></div>
+<div class="fn" id="fn-da_add_loc"><div class="fn-head"><a class="anchor" href="#fn-da_add_loc">#</a><code class="name">da_add_loc</code></div><pre class="sig">int da_add_loc(size_t tp_size, void *array, const void *buf, size_t i);</pre><div class="brief"><p>在下标 i 处插入一个元素，i 之后的元素后移；i > size 返回 127，成功 0。</p></div></div>
+<div class="fn" id="fn-da_add_loc_range"><div class="fn-head"><a class="anchor" href="#fn-da_add_loc_range">#</a><code class="name">da_add_loc_range</code></div><pre class="sig">int da_add_loc_range(size_t tp_size, void *array, const void *buf, size_t n, size_t i);</pre><div class="brief"><p>在下标 i 处插入 n 个元素；i > size、分配失败或 size 溢出返回 127，成功 0。</p></div></div>
+<div class="fn" id="fn-da_del"><div class="fn-head"><a class="anchor" href="#fn-da_del">#</a><code class="name">da_del</code></div><pre class="sig">int da_del(size_t tp_size, void *array, size_t i);</pre><div class="brief"><p>删除下标 i 的元素，后面的元素前移并按需收缩容量；i 越界时不做任何事，返回 0。</p></div></div>
+<div class="fn" id="fn-da_resize"><div class="fn-head"><a class="anchor" href="#fn-da_resize">#</a><code class="name">da_resize</code></div><pre class="sig">int da_resize(size_t tp_size, void *array, size_t size);</pre><div class="brief"><p>把容量调整为 size。缩小时元素数一并裁到 size；size 为 0 时释放内存并清零。分配失败返回 127。</p></div></div>
+<div class="fn" id="fn-da_fake_pop"><div class="fn-head"><a class="anchor" href="#fn-da_fake_pop">#</a><code class="name">da_fake_pop</code></div><pre class="sig">int da_fake_pop(size_t tp_size, void *array);</pre><div class="brief"><p>只做容量收缩：size 小于 real/2 时把容量减半，不减少元素数。总是返回 0。</p></div></div>
+<div class="fn" id="fn-da_pop"><div class="fn-head"><a class="anchor" href="#fn-da_pop">#</a><code class="name">da_pop</code></div><pre class="sig">int da_pop(size_t tp_size, void *array);</pre><div class="brief"><p>元素数减一，再做 da_fake_pop 的容量收缩；空数组直接返回 0。</p></div></div>
+<div class="fn" id="fn-da_fake_clear"><div class="fn-head"><a class="anchor" href="#fn-da_fake_clear">#</a><code class="name">da_fake_clear</code></div><pre class="sig">int da_fake_clear(void *array);</pre><div class="brief"><p>只把 size 置 0，保留底层内存；返回 0。</p></div></div>
+<div class="fn" id="fn-da_clear"><div class="fn-head"><a class="anchor" href="#fn-da_clear">#</a><code class="name">da_clear</code></div><pre class="sig">int da_clear(void *array);</pre><div class="brief"><p>释放底层内存并把数组头清零；返回 0。</p></div></div>
+<h2 id="macros">宏 <span class="count">1</span></h2>
+<div class="card" id="macro-darray_t"><div class="card-head"><code class="name">darray_t</code><span class="kind">宏</span></div><pre class="decl">#define darray_t(Tp) \
+    struct{ \
+        Tp *arr; \
+        size_t size,real; \
+    }</pre><div class="brief"><p>声明一个匿名结构体作为动态数组头：Tp *arr、元素数 size、容量 real。后面所有 da_* 都按这个布局操作。</p></div></div>
+<div class="footer">由 tools/docgen/gen_docs.py 从 darray.h 生成</div>
+</div></body></html>

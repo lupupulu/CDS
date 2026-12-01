@@ -1,0 +1,379 @@
+# CDS 文档生成用的补充说明。
+# Doxygen 已经从源码头注释里提取的内容不会再重复；这里只补没有注释的
+# 公开接口，以及每个头文件/类型的整体说明。字符串里的 HTML 会原样输出。
+
+[index]
+title = 'CDS 参考手册'
+chm_title = 'CDS Reference'
+lead = '一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。'
+tips = [
+    '四个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
+    '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
+    '与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。',
+]
+
+[headers.confc]
+title = 'confc.h'
+chm_label = 'confc.h - INI / TOML / YAML'
+subtitle = 'INI / TOML / YAML 配置解析'
+lead = '配置文件的加载、查找与写出：INI 支持读写，TOML / YAML 支持解析与键名查找；另外提供路径查找、转义解析和字符串到数字/日期的转换。'
+tips = [
+    '<code>CONFC_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
+    '不包含 <code>darray.h</code> 时，confc.h 自带一份最小的动态数组实现；同用时仍要定义 <code>DARRAY_IMPLEMENTATION</code>。',
+    '公开声明只依赖标准头；POSIX 头（<code>unistd.h</code>、<code>fcntl.h</code> 等）只出现在实现段。',
+    '打开 <code>CONFC_DEBUG_OUTPUT</code> 可以把分配失败等错误日志打到 stderr。',
+]
+
+[headers.darray]
+title = 'darray.h'
+chm_label = 'darray.h - dynamic array'
+subtitle = '泛型动态数组'
+lead = '用 <code>darray_t(T)</code> 声明数组头，所有操作都通过 <code>da_*</code> 完成；元素类型只以 <code>sizeof(T)</code> 的形式传入，因此不需要为每种类型生成代码。'
+tips = [
+    '典型用法：<code>darray_t(int) a; da_init(&amp;a);</code> 然后 <code>da_add(sizeof(int), &amp;a, &amp;v);</code>。',
+    '分配失败时返回 <code>127</code>，调用者要检查返回值。',
+    '<code>fake_</code> 开头的函数只做容量收缩，不减少元素数：<code>da_fake_clear</code> 只把 size 置 0，保留底层内存。',
+    '同一份代码需要定义 <code>DARRAY_IMPLEMENTATION</code>（一个 .c 文件）。',
+]
+
+[headers.input]
+title = 'input.h'
+chm_label = 'input.h - terminal input'
+subtitle = '终端行输入与按键处理'
+lead = '缓冲化的终端行编辑：支持光标移动、历史、自定义按键表、长度限制，以及非交互输入。所有编辑函数都可以在自定义按键回调里直接调用。'
+tips = [
+    '先 <code>input_init</code>，结束用 <code>input_clear</code> 释放 data / history / echobuf。',
+    '输入不是 tty 时，<code>input</code> 会自动转调 <code>input_basic</code> 按行直读。',
+    '定义 <code>INPUT_READLINE_COMPAT</code> 可以得到 <code>readline</code> / <code>add_history</code> 兼容接口；这会占用这两个名字，不要和真正的 libreadline 同时链接。',
+    '<code>INPUT_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
+]
+
+[headers.bitmap]
+title = 'bitmap.h'
+chm_label = 'bitmap.h - bitmap'
+subtitle = '位图'
+lead = '以 32 位 <code>unsigned</code> 为存储单元的位图，按位设置、读取和追加；容量按 32 位向上取整，扩容时新字自动清零。'
+tips = [
+    '先 <code>bm_init</code>，结束用 <code>bm_clear</code> 释放；<code>bm_fake_clear</code> 只把位数置 0，保留内存。',
+    '<code>bm_get</code> 越界返回 <code>-1</code>，正常返回 0 或 1；<code>bm_set</code> 越界直接忽略。',
+    '<code>BITMAP_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
+]
+
+# ---------- 类型 ----------
+
+[types.ini_pair_t]
+brief = '一条 INI 键值对。key、value 都是 malloc 出来的字符串，归所在的 ini_t 所有。'
+
+[types.ini_section_t]
+brief = '一个 INI 段。pairs 按 key 升序保存，ini_lookup_from_section 用二分查找。'
+
+[types.ini_t]
+brief = '整个 INI 文档。sections 按段名升序保存；根层的段名为空字符串。'
+
+[types.toml_type_t]
+brief = 'TOML 值的类型标签。所有具体值结构体都以它作为第一个字段，所以 toml_type_t * 可以在整棵树里通用。'
+
+[types.toml_pair_t]
+brief = '表中的一条键值对。key 和 value 都归所在的 toml_table_t 所有。'
+
+[types.toml_string_t]
+brief = 'TOML 字符串值。str 由文档树拥有，不要单独 free。'
+
+[types.toml_integer_t]
+brief = 'TOML 整数值。'
+
+[types.toml_float_t]
+brief = 'TOML 浮点值。'
+
+[types.toml_boolean_t]
+brief = 'TOML 布尔值，v 为 0 或 1。'
+
+[types.toml_datetime_t]
+brief = 'TOML 日期时间：time 是 Unix 时间戳（秒），offset 是相对 UTC 的偏移（秒，东为正）。'
+
+[types.toml_array_t]
+brief = 'TOML 数组。items 的每个元素都是 toml_type_t *；TOML_ARRAY_OF_TABLES 复用同一布局，元素类型为 TOML_TABLE。'
+
+[types.toml_table_t]
+brief = 'TOML 表。pairs 按 key 升序保存，供二分查找。'
+
+[types.toml_t]
+brief = 'TOML 文档根，等同于 toml_table_t。'
+
+[types.yaml_type_t]
+brief = 'YAML 节点的类型标签，所有 YAML 节点都以它开头。'
+
+[types.yaml_pair_t]
+brief = 'YAML 映射里的一条键值对；键和值都归所在的映射所有。'
+
+[types.yaml_string_t]
+brief = 'YAML 字符串标量。str 由文档树拥有。'
+
+[types.yaml_integer_t]
+brief = 'YAML 整数标量。'
+
+[types.yaml_float_t]
+brief = 'YAML 浮点标量。'
+
+[types.yaml_boolean_t]
+brief = 'YAML 布尔标量，v 为 0 或 1。'
+
+[types.yaml_sequence_t]
+brief = 'YAML 序列，items 的每个元素都是 yaml_type_t *。'
+
+[types.yaml_mapping_t]
+brief = 'YAML 映射。pairs 保持插入顺序，查找是线性扫描；重复键会覆盖旧值。'
+
+[types.yaml_t]
+brief = 'YAML 文档根。文档可以是映射、序列或标量，所以单独包一层；空文档 root 为 NULL。'
+
+[types.input_key_func]
+brief = '按键回调。回调里可以直接调用 input_* 编辑函数修改触发它的那个缓冲区。'
+
+[types.input_key_config_t]
+brief = '一条按键绑定：key 是按键序列原文，func 是命中后的回调。'
+
+[types.input_buffer_t]
+brief = '一次输入会话的缓冲区与状态。由 input_init 初始化、input_clear 释放。'
+
+[types.bitmap_t]
+brief = '位图对象。data 是按 32 位一组存放的位，size 是位数。'
+
+# ---------- 宏 ----------
+
+[macros.darray_t]
+brief = '声明一个匿名结构体作为动态数组头：Tp *arr、元素数 size、容量 real。后面所有 da_* 都按这个布局操作。'
+
+[macros.IN_NO_ECHO]
+brief = '传给 input_set_mode，关闭回显。'
+
+[macros.IN_NO_HANDLE_CHAR]
+brief = '传给 input_set_mode，跳过按键分发，把读到的字节原样插入。'
+
+# ---------- INI ----------
+
+[functions.ini_load]
+brief = '读取并解析 INI 文件。文件打不开时返回零初始化的 ini_t（sections=NULL）；用完调 ini_unload。'
+
+[functions.ini_load_from_memory]
+brief = '从以 NUL 结尾的内存文本解析 INI；返回的树持有自己的副本，原文本可以立即释放。'
+
+[functions.ini_unload]
+brief = '释放 ini_t 里的所有 name / key / value 和数组，并把字段清零；可以重复调用。'
+
+[functions.ini_write]
+brief = '把文档按段名 / key 升序写回 FILE*。没有返回值；写失败只能通过 FILE 的错误状态发现。'
+
+[functions.ini_write_fd]
+brief = '同 ini_write，写到文件描述符；遇到写错误时直接返回。'
+
+[functions.ini_write_to_memory]
+brief = '序列化成 malloc 出来的字符串，调用者负责 free；分配失败返回 NULL。'
+
+[functions.ini_add_section]
+brief = '按名字有序插入段；同名段会把 section 里的键值合并进去。name 会被拷贝，新段的 pairs 数组所有权转给 ini_t。'
+
+[functions.ini_add_pair]
+brief = '按 key 有序插入键值对；同名 key 覆盖旧值。key / value 都会被拷贝。'
+
+[functions.ini_del_section]
+brief = '删除并释放整个段；成功返回 0，找不到或参数非法返回 1。'
+
+[functions.ini_del_pair]
+brief = '先按段名找段再删键；成功 0，段不存在 / 参数非法 1，键不存在 2。'
+
+[functions.ini_del_pair_from_section]
+brief = '在指定段里按键名删除；成功 0，键不存在 2，参数非法 1。'
+
+[functions.ini_lookup]
+brief = '按段名 + 键名查值；段或键不存在返回 NULL。'
+
+[functions.ini_lookup_section]
+brief = '按名字二分查找段；找不到返回 NULL。'
+
+[functions.ini_lookup_from_section]
+brief = '在段内按键名二分查找值；找不到返回 NULL。'
+
+# ---------- TOML ----------
+
+[functions.toml_take_string]
+brief = '类型为 TOML_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
+
+[functions.toml_take_integer]
+brief = '类型为 TOML_INTEGER 时返回数值；否则返回 0。'
+
+[functions.toml_take_float]
+brief = '类型为 TOML_FLOAT 时返回数值；否则返回 0.0。'
+
+[functions.toml_take_boolean]
+brief = '类型为 TOML_BOOLEAN 时返回 0 / 1；否则返回 -1。'
+
+[functions.toml_load]
+brief = '读取并解析 TOML 文件，返回根表。文件打不开时返回空表（pairs=NULL，size=0）；用完调 toml_unload。'
+
+[functions.toml_load_from_memory]
+brief = '从以 NUL 结尾的内存文本解析 TOML，返回根表。'
+
+[functions.toml_unload]
+brief = '递归释放整棵 TOML 树，并把根表清零；可以重复调用。'
+
+[functions.toml_add_pair]
+brief = '把 pair 插入 table：key 拷贝，value 所有权转给 table；重复 key 覆盖（旧值释放）。失败时也会释放 value。'
+
+[functions.toml_find]
+brief = '按完整键名查找，key 形如 "a.b"、"a.b.0.c"。当前节点是表时按名字取键，是数组时这一级必须是十进制下标；空段或标量下面没有子键时返回 NULL。'
+
+[functions.toml_lookup_table]
+brief = '在 table 里按名字找子表（TOML_TABLE 或 TOML_ARRAY_OF_TABLES）；不是表返回 NULL。'
+
+# ---------- YAML ----------
+
+[functions.yaml_take_string]
+brief = '类型为 YAML_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
+
+[functions.yaml_take_integer]
+brief = '类型为 YAML_INTEGER 时返回数值；否则返回 0。'
+
+[functions.yaml_take_float]
+brief = '类型为 YAML_FLOAT 时返回数值；否则返回 0.0。'
+
+[functions.yaml_take_boolean]
+brief = '类型为 YAML_BOOLEAN 时返回 0 / 1；否则返回 -1。'
+
+[functions.yaml_load]
+brief = '读取并解析 YAML 文件的第一个文档。失败或空文档返回 root=NULL；用完调 yaml_unload。多文档只保留第一个。'
+
+[functions.yaml_load_from_memory]
+brief = '从以 NUL 结尾的内存文本解析第一个 YAML 文档。'
+
+[functions.yaml_unload]
+brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
+
+[functions.yaml_add_pair]
+brief = '向 mapping 追加键值对（保持插入顺序）：key 拷贝，value 所有权转给 mapping；重复键覆盖旧值。value 为 NULL 时补一个 YAML_NULL 节点。失败时也会释放 value。'
+
+[functions.yaml_lookup_mapping]
+brief = '在 mapping 里找名字为 name 的子映射；不是映射返回 NULL。'
+
+[functions.yaml_is_null]
+brief = 'tp 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空）。'
+
+# ---------- darray ----------
+
+[functions.da_init]
+brief = '把数组头清零（arr=NULL，size=0，real=0）；返回 0。'
+
+[functions.da_add]
+brief = '尾部追加一个元素；容量不足时按 3/2 增长。成功返回 0，分配失败返回 127。'
+
+[functions.da_add_range]
+brief = '尾部追加 n 个元素。成功 0；分配失败或 size 溢出返回 127。'
+
+[functions.da_add_loc]
+brief = '在下标 i 处插入一个元素，i 之后的元素后移；i > size 返回 127，成功 0。'
+
+[functions.da_add_loc_range]
+brief = '在下标 i 处插入 n 个元素；i > size、分配失败或 size 溢出返回 127，成功 0。'
+
+[functions.da_del]
+brief = '删除下标 i 的元素，后面的元素前移并按需收缩容量；i 越界时不做任何事，返回 0。'
+
+[functions.da_resize]
+brief = '把容量调整为 size。缩小时元素数一并裁到 size；size 为 0 时释放内存并清零。分配失败返回 127。'
+
+[functions.da_fake_pop]
+brief = '只做容量收缩：size 小于 real/2 时把容量减半，不减少元素数。总是返回 0。'
+
+[functions.da_pop]
+brief = '元素数减一，再做 da_fake_pop 的容量收缩；空数组直接返回 0。'
+
+[functions.da_fake_clear]
+brief = '只把 size 置 0，保留底层内存；返回 0。'
+
+[functions.da_clear]
+brief = '释放底层内存并把数组头清零；返回 0。'
+
+# ---------- input ----------
+
+[functions.input_init]
+brief = '初始化为默认状态：in=stdin、out=stdout、回显开、自动切换终端、内置按键表、无长度限制。成功 0，buffer 为 NULL 返回 -1。'
+
+[functions.input_clear]
+brief = '释放 data / history / echobuf 并恢复默认值；之后仍可继续用。'
+
+[functions.input_set_mode]
+brief = '按 IN_NO_ECHO / IN_NO_HANDLE_CHAR 掩码设置回显和按键分发开关。'
+
+[functions.input_basic]
+brief = '非交互（非 tty）按行直读；input 在 !isatty(in) 时自动转调它。返回 0 成功、1 EOF、-1 读错误。'
+
+[functions.input]
+brief = '交互式行编辑主循环。返回 0 成功（看 done 判断是否读到整行）、1 EOF、-1 读错误。'
+
+[functions.input_insert]
+brief = '在光标处插入 len 个字节，光标移到插入内容之后。'
+
+[functions.input_backspace]
+brief = '删除光标前的一个字符。'
+
+[functions.input_delete]
+brief = '删除光标处的一个字符。'
+
+[functions.input_left]
+brief = '光标左移一个字符（按 UTF-8 字符边界）。'
+
+[functions.input_right]
+brief = '光标右移一个字符（按 UTF-8 字符边界）。'
+
+[functions.input_to_start]
+brief = '光标移到行首。'
+
+[functions.input_to_end]
+brief = '光标移到行尾。'
+
+[functions.input_last_word]
+brief = '光标移到上一个词的开头。'
+
+[functions.input_next_word]
+brief = '光标移到当前 / 下一个词的末尾。'
+
+[functions.input_clear_left]
+brief = '删除光标左侧的全部内容。'
+
+[functions.input_clear_right]
+brief = '删除光标右侧的全部内容。'
+
+[functions.input_clear_last_word]
+brief = '删除光标前的一个词。'
+
+[functions.input_last_history]
+brief = '切到上一条历史；首次切换时把当前行暂存为临时历史。'
+
+[functions.input_next_history]
+brief = '切到下一条历史；走到末尾时恢复当前编辑行。'
+
+[functions.input_add_history]
+brief = '把一行复制后追加到历史末尾，并把历史游标移到末尾。'
+
+# ---------- bitmap ----------
+
+[functions.bm_init]
+brief = '初始化位图，分配 ceil(size/32) 个 unsigned 并清零；分配失败时保持空位图。'
+
+[functions.bm_resize]
+brief = '把位数调整为 size；跨字扩容时新增的存储字清零。分配失败时保持原样。'
+
+[functions.bm_clear]
+brief = '释放底层内存并把 data / size 清零。'
+
+[functions.bm_fake_clear]
+brief = '只把 size 置 0，保留底层内存。'
+
+[functions.bm_get]
+brief = '取第 i 位的值（0 / 1）；i 越界返回 -1。'
+
+[functions.bm_set]
+brief = '把第 i 位设为 v（0 清、非 0 置）；i 越界直接忽略。'
+
+[functions.bm_push]
+brief = '在末尾追加一位 v，必要时扩容并清零新的存储字。'

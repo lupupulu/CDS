@@ -1,2 +1,8 @@
 .t
 .r
+/build
+/libcds.a
+/libcds.so
+/docs/.docs.stamp
+__pycache__/
+*.pyc

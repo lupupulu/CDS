@@ -1,0 +1,17 @@
+[OPTIONS]
+Title=CDS Reference
+Default topic=html/index.html
+Compiled file=CDS.chm
+Contents file=toc.hhc
+Index file=cds.hhk
+Language=0x804
+Display compile progress=No
+Full-text search=Yes
+
+[FILES]
+html/index.html
+html/style.css
+html/confc.html
+html/darray.html
+html/input.html
+html/bitmap.html

@@ -1,0 +1,15 @@
+<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">
+<HTML><HEAD>
+<meta name="GENERATOR" content="CDS docgen">
+</HEAD><BODY>
+<OBJECT type="text/site properties">
+<param name="ImageType" value="Folder">
+</OBJECT>
+<UL>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="Overview"><param name="Local" value="html/index.html"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="confc.h - INI / TOML / YAML"><param name="Local" value="html/confc.html"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="darray.h - dynamic array"><param name="Local" value="html/darray.html"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="input.h - terminal input"><param name="Local" value="html/input.html"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="bitmap.h - bitmap"><param name="Local" value="html/bitmap.html"></OBJECT>
+</UL>
+</BODY></HTML>
