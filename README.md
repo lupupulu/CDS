@@ -9,7 +9,10 @@
 ## 功能
 
 1. darray.h：动态数组
-2. confc.h：提供对ini、toml、yaml的解析和一些用于寻找配置文件的函数
+2. confc.h：提供对ini、toml、yaml、json的解析和一些用于寻找配置文件的函数
+   - json严格遵循RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法UTF-8都不接受；语法错误时整棵树作废，`json_load` / `json_load_from_memory` 返回`root`为`NULL`的空树（打开`CONFC_DEBUG_OUTPUT`可以看到出错位置）
+   - json的树形API和yaml同构：`json_type_t` / `json_t` / `json_find` / `json_lookup_object` / `json_take_*` / `json_is_null` / `json_add_pair`
+   - json的已知限制：嵌套最多256层；重复键保留最后一个；放不进`long`的整数按浮点保存；开头的UTF-8 BOM会被忽略
 3. input.h：输入模块，部分兼容readline（需手动开启）
 4. bitmap.h：位图
 

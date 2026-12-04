@@ -14,9 +14,9 @@ tips = [
 
 [headers.confc]
 title = 'confc.h'
-chm_label = 'confc.h - INI / TOML / YAML'
-subtitle = 'INI / TOML / YAML 配置解析'
-lead = '配置文件的加载、查找与写出：INI 支持读写，TOML / YAML 支持解析与键名查找；另外提供路径查找、转义解析和字符串到数字/日期的转换。'
+chm_label = 'confc.h - INI / TOML / YAML / JSON'
+subtitle = 'INI / TOML / YAML / JSON 配置解析'
+lead = '配置文件的加载、查找与写出：INI 支持读写，TOML / YAML / JSON 支持解析与键名查找；另外提供路径查找、转义解析和字符串到数字/日期的转换。'
 tips = [
     '<code>CONFC_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
     '不包含 <code>darray.h</code> 时，confc.h 自带一份最小的动态数组实现；同用时仍要定义 <code>DARRAY_IMPLEMENTATION</code>。',
@@ -126,6 +126,33 @@ brief = 'YAML 映射。pairs 保持插入顺序，查找是线性扫描；重复
 
 [types.yaml_t]
 brief = 'YAML 文档根。文档可以是映射、序列或标量，所以单独包一层；空文档 root 为 NULL。'
+
+[types.json_type_t]
+brief = 'JSON 值的类型标签。所有具体值结构体都以它作为第一个字段，所以 json_type_t * 可以在整棵树里通用。'
+
+[types.json_pair_t]
+brief = 'JSON 对象里的一条键值对；键和值都归所在的对象所有。'
+
+[types.json_string_t]
+brief = 'JSON 字符串值。str 由文档树拥有，不要单独 free。'
+
+[types.json_integer_t]
+brief = 'JSON 整数值。没有小数部分和指数、且放得进 long 的数字记成整数。'
+
+[types.json_float_t]
+brief = 'JSON 浮点值。带小数部分或指数的数字，以及放不进 long 的整数记成浮点。'
+
+[types.json_boolean_t]
+brief = 'JSON 布尔值，v 为 0 或 1。'
+
+[types.json_array_t]
+brief = 'JSON 数组，items 的每个元素都是 json_type_t *。'
+
+[types.json_object_t]
+brief = 'JSON 对象。pairs 保持插入顺序，查找是线性扫描；重复键会覆盖旧值。'
+
+[types.json_t]
+brief = 'JSON 文档根。文档可以是对象、数组或标量，所以单独包一层；解析失败时 root 为 NULL。'
 
 [types.input_key_func]
 brief = '按键回调。回调里可以直接调用 input_* 编辑函数修改触发它的那个缓冲区。'
@@ -257,6 +284,38 @@ brief = '在 mapping 里找名字为 name 的子映射；不是映射返回 NULL
 
 [functions.yaml_is_null]
 brief = 'tp 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空）。'
+
+# ---------- JSON ----------
+
+[functions.json_take_string]
+brief = '类型为 JSON_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
+
+[functions.json_take_integer]
+brief = '类型为 JSON_INTEGER 时返回数值；否则返回 0。'
+
+[functions.json_take_float]
+brief = '类型为 JSON_FLOAT 时返回数值；否则返回 0.0。'
+
+[functions.json_take_boolean]
+brief = '类型为 JSON_BOOLEAN 时返回 0 / 1；否则返回 -1。'
+
+[functions.json_load]
+brief = '读取并解析 JSON 文件。文件打不开或语法错误时返回 root=NULL；用完调 json_unload。'
+
+[functions.json_load_from_memory]
+brief = '从以 NUL 结尾的内存文本解析 JSON。严格按 RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法 UTF-8 都算语法错误，此时整棵树作废并返回 root=NULL；嵌套超过 256 层同样失败。'
+
+[functions.json_unload]
+brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
+
+[functions.json_add_pair]
+brief = '向 object 追加键值对（保持插入顺序）：key 拷贝，value 所有权转给 object；重复键覆盖旧值。value 为 NULL 时补一个 JSON_NULL 节点。失败时也会释放 value。'
+
+[functions.json_lookup_object]
+brief = '在 object 里找名字为 name 的子对象；不是对象返回 NULL。键名带 "." 时用它代替 json_find。'
+
+[functions.json_is_null]
+brief = 'tp 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空）。'
 
 # ---------- darray ----------
 

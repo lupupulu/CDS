@@ -374,6 +374,96 @@ yaml_type_t *yaml_lookup_mapping(yaml_mapping_t *mapping,const char *name);
 /* value 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空） */
 int yaml_is_null(yaml_type_t *tp);
 
+/* JSON 严格按 RFC 8259 解析：注释、尾逗号、单引号、NaN/Infinity 都不认，
+   字符串里的裸控制字符和非法 UTF-8 也算语法错误；嵌套最多 256 层。
+   语法错误时整棵树作废，json_load* 返回 root 为 NULL 的空树 */
+
+typedef enum {
+    /* 标量 */
+    JSON_NULL,
+    JSON_STRING,
+    JSON_INTEGER,
+    JSON_FLOAT,
+    JSON_BOOLEAN,
+    /* 集合 */
+    JSON_ARRAY,
+    JSON_OBJECT
+}json_type_t;
+
+typedef struct {
+    char *key;
+    json_type_t *value;
+}json_pair_t;
+
+/* json_take_*：类型匹配时取出对应的值，不匹配（或 tp 为 NULL）时返回
+   NULL / 0 / 0.0 / -1；取出的字符串仍归 JSON 树所有，不要 free */
+
+typedef struct {
+    json_type_t tp;
+    char *str;
+}json_string_t;
+char *json_take_string(json_type_t *tp);
+
+typedef struct {
+    json_type_t tp;
+    long v;
+}json_integer_t;
+long json_take_integer(json_type_t *tp);
+
+typedef struct {
+    json_type_t tp;
+    double v;
+}json_float_t;
+double json_take_float(json_type_t *tp);
+
+typedef struct {
+    json_type_t tp;
+    int v;
+}json_boolean_t;
+int json_take_boolean(json_type_t *tp);
+
+typedef struct {
+    json_type_t tp;
+    json_type_t **items;
+    size_t size;
+}json_array_t;
+
+typedef struct {
+    json_type_t tp;
+    json_pair_t *pairs;
+    size_t size;
+}json_object_t;
+
+/* 文档根可以是对象、数组或标量，所以单独包一层；解析失败时 root 为 NULL */
+typedef struct {
+    json_type_t *root;
+}json_t;
+
+json_t json_load(const char *filename);
+json_t json_load_from_memory(const char *file);
+void json_unload(json_t *file);
+
+/* key 会被拷贝；value 的所有权交给 object（重复键覆盖旧值，失败也会释放 value） */
+void json_add_pair(json_object_t *object,const char *key,json_type_t *value);
+
+/**
+ * @brief 按完整键名查找，key 形如 "a.b"、"items.0.name"。
+ *
+ * 当前节点是对象时按名字取键；是数组时这一级必须是十进制下标。
+ * 键名本身带 '.' 时这个函数表达不了，请用 json_lookup_object。
+ *
+ * @param[in] file json 文档
+ * @param[in] key  完整键名，'.' 分隔
+ * @return 对应的值；找不到返回 NULL
+ */
+json_type_t *json_find(json_t *file,const char *key);
+
+/* 取 object 下名字为 name 的子对象；不是对象时返回 NULL */
+json_type_t *json_lookup_object(json_object_t *object,const char *name);
+
+/* value 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空） */
+int json_is_null(json_type_t *tp);
+
 #ifdef CONFC_IMPLEMENTATION
 
 #include <stdio.h>
@@ -403,6 +493,10 @@ static yaml_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent);
 static yaml_type_t *yaml_parse_flow_value(const char *file,size_t *i);
 static yaml_type_t *yaml_parse_flow_seq(const char *file,size_t *i);
 static yaml_type_t *yaml_parse_flow_map(const char *file,size_t *i);
+
+static json_type_t *json_parse_value(const char *file,size_t *i,int depth);
+static json_type_t *json_parse_array(const char *file,size_t *i,int depth);
+static json_type_t *json_parse_object(const char *file,size_t *i,int depth);
 
 #ifndef DARRAY_H
 
@@ -4521,6 +4615,855 @@ void yaml_unload(yaml_t *file){
     file->root=NULL;
 }
 
+/* ---------- JSON ---------- */
+
+/* 嵌套层数上限：解析是递归的，不设限的话 "[[[[..." 这样的输入会把栈打爆 */
+#define JSON_MAX_DEPTH 256
+
+/* 语法错误统一走这个宏：CONFC_DEBUG_OUTPUT 关闭时整条展开为空，偏移量不会被求值 */
+#define JSON_SYNTAX_ERROR(pos) confc_log_err("%s: syntax error at offset %zu\n",__func__,(size_t)(pos))
+
+static void json_free_value(json_type_t *value){
+    if(value==NULL){
+        return;
+    }
+
+    json_type_t tp=*value;
+    if(tp==JSON_STRING){
+        free(((json_string_t *)value)->str);
+    }else if(tp==JSON_ARRAY){
+        json_array_t *arr=(json_array_t *)value;
+        for(size_t i=0;i<arr->size;i++){
+            json_free_value(arr->items[i]);
+        }
+        free(arr->items);
+    }else if(tp==JSON_OBJECT){
+        json_object_t *object=(json_object_t *)value;
+        for(size_t i=0;i<object->size;i++){
+            free(object->pairs[i].key);
+            json_free_value(object->pairs[i].value);
+        }
+        free(object->pairs);
+    }
+    free(value);
+}
+
+/* 分配一个节点：size 是具体节点结构体的大小，tp 是类型标签，其余字段清零 */
+static json_type_t *json_new_node(size_t size,json_type_t tp){
+    json_type_t *value=calloc(1,size);
+    if(value==NULL){
+        confc_log_err("json_new_node: calloc %zu bytes failed: %s\n",size,strerror(errno));
+        return NULL;
+    }
+    *value=tp;
+    return value;
+}
+
+/* value 的所有权交给 arr；成功返回 0。
+   参数非法或分配失败返回 1，此时 value 仍归调用者 */
+static int json_array_append(json_array_t *arr,json_type_t *value){
+    if(arr==NULL||value==NULL){
+        return 1;
+    }
+    json_type_t **items=realloc(arr->items,(arr->size+1)*sizeof(json_type_t *));
+    if(items==NULL){
+        confc_log_err("json_array_append: realloc %zu bytes failed: %s\n",(arr->size+1)*sizeof(json_type_t *),strerror(errno));
+        return 1;
+    }
+    arr->items=items;
+    arr->items[arr->size++]=value;
+    return 0;
+}
+
+/* key 和 value 的所有权都交给 object，重复键覆盖旧值；成功返回 0。
+   参数非法或分配失败返回 1，此时 key / value 仍归调用者 */
+static int json_object_append(json_object_t *object,char *key,json_type_t *value){
+    if(object==NULL||key==NULL||value==NULL){
+        return 1;
+    }
+
+    for(size_t i=0;i<object->size;i++){
+        if(strcmp(object->pairs[i].key,key)==0){
+            if(object->pairs[i].value!=value){
+                json_free_value(object->pairs[i].value);
+            }
+            object->pairs[i].value=value;
+            free(key);
+            return 0;
+        }
+    }
+
+    json_pair_t *pairs=realloc(object->pairs,(object->size+1)*sizeof(json_pair_t));
+    if(pairs==NULL){
+        confc_log_err("json_object_append: realloc %zu bytes failed: %s\n",(object->size+1)*sizeof(json_pair_t),strerror(errno));
+        return 1;
+    }
+    object->pairs=pairs;
+    object->pairs[object->size].key=key;
+    object->pairs[object->size].value=value;
+    object->size++;
+    return 0;
+}
+
+/* key 会被拷贝；value 的所有权交给 object（重复键覆盖旧值，失败也会释放 value） */
+void json_add_pair(json_object_t *object,const char *key,json_type_t *value){
+    if(object==NULL||key==NULL){
+        confc_log_err("json_add_pair: object or key is NULL\n");
+        json_free_value(value);
+        return;
+    }
+
+    char *copy=malloc(strlen(key)+1);
+    if(copy==NULL){
+        confc_log_err("json_add_pair: malloc %zu bytes failed: %s\n",strlen(key)+1,strerror(errno));
+        json_free_value(value);
+        return;
+    }
+    strcpy(copy,key);
+
+    if(value==NULL){
+        /* 没有值：补一个 null 节点，和解析 {"a":null} 的结果一致 */
+        value=json_new_node(sizeof(json_type_t),JSON_NULL);
+        if(value==NULL){
+            free(copy);
+            return;
+        }
+    }
+
+    if(json_object_append(object,copy,value)!=0){
+        free(copy);
+        json_free_value(value);
+    }
+}
+
+static json_type_t *json_lookup_seg(json_object_t *object,const char *seg,size_t len){
+    if(object==NULL){
+        return NULL;
+    }
+    for(size_t i=0;i<object->size;i++){
+        const char *key=object->pairs[i].key;
+        if(strlen(key)==len&&memcmp(key,seg,len)==0){
+            return object->pairs[i].value;
+        }
+    }
+    return NULL;
+}
+
+/* seg[0..len) 必须是十进制下标；越界或含非数字字符返回 NULL */
+static json_type_t *json_lookup_index(json_array_t *arr,const char *seg,size_t len){
+    if(arr==NULL||arr->items==NULL){
+        return NULL;
+    }
+    size_t idx=0;
+    for(size_t k=0;k<len;k++){
+        char c=seg[k];
+        if(c<'0'||c>'9'){
+            return NULL;
+        }
+        size_t d=(size_t)(c-'0');
+        if(idx>(~(size_t)0-d)/10){
+            return NULL;
+        }
+        idx=idx*10+d;
+    }
+    if(idx>=arr->size){
+        return NULL;
+    }
+    return arr->items[idx];
+}
+
+char *json_take_string(json_type_t *tp){
+    if(tp==NULL||*tp!=JSON_STRING){
+        return NULL;
+    }
+    return ((json_string_t *)tp)->str;
+}
+
+long json_take_integer(json_type_t *tp){
+    if(tp==NULL||*tp!=JSON_INTEGER){
+        return 0;
+    }
+    return ((json_integer_t *)tp)->v;
+}
+
+double json_take_float(json_type_t *tp){
+    if(tp==NULL||*tp!=JSON_FLOAT){
+        return 0.0;
+    }
+    return ((json_float_t *)tp)->v;
+}
+
+int json_take_boolean(json_type_t *tp){
+    if(tp==NULL||*tp!=JSON_BOOLEAN){
+        return -1;
+    }
+    return ((json_boolean_t *)tp)->v;
+}
+
+int json_is_null(json_type_t *tp){
+    return tp==NULL||*tp==JSON_NULL;
+}
+
+json_type_t *json_find(json_t *file,const char *key){
+    if(file==NULL||key==NULL||key[0]=='\0'){
+        return NULL;
+    }
+
+    json_type_t *cur=file->root;
+    if(cur==NULL){
+        return NULL;
+    }
+
+    const char *p=key;
+    for(;;){
+        const char *dot=strchr(p,'.');
+        size_t len=dot?(size_t)(dot-p):strlen(p);
+        if(len==0){
+            return NULL;   /* 空段：开头/结尾/连续的 '.' */
+        }
+
+        if(*cur==JSON_OBJECT){
+            cur=json_lookup_seg((json_object_t *)cur,p,len);
+        }else if(*cur==JSON_ARRAY){
+            cur=json_lookup_index((json_array_t *)cur,p,len);
+        }else{
+            return NULL;   /* 标量值下面没有子键 */
+        }
+        if(cur==NULL){
+            return NULL;
+        }
+
+        if(dot==NULL){
+            return cur;
+        }
+        p=dot+1;
+    }
+}
+
+json_type_t *json_lookup_object(json_object_t *object,const char *name){
+    if(object==NULL||name==NULL){
+        return NULL;
+    }
+    json_type_t *v=json_lookup_seg(object,name,strlen(name));
+    if(v!=NULL&&*v==JSON_OBJECT){
+        return v;
+    }
+    return NULL;
+}
+
+/* JSON 的空白只有这四种；注释不是 JSON 语法的一部分 */
+static void json_skip_space(const char *file,size_t *i){
+    while(file[*i]==' '||file[*i]=='\t'||file[*i]=='\n'||file[*i]=='\r'){
+        (*i)++;
+    }
+}
+
+/* 读 4 位十六进制；不是合法的 4 位十六进制时返回 (unsigned long)-1 */
+static unsigned long json_parse_hex4(const char *file,size_t pos){
+    unsigned long code=0;
+    for(size_t k=0;k<4;k++){
+        char c=file[pos+k];
+        unsigned d;
+        if(c>='0'&&c<='9'){
+            d=(unsigned)(c-'0');
+        }else if(c>='a'&&c<='f'){
+            d=(unsigned)(c-'a'+10);
+        }else if(c>='A'&&c<='F'){
+            d=(unsigned)(c-'A'+10);
+        }else{
+            return (unsigned long)-1;
+        }
+        code=code*16+d;
+    }
+    return code;
+}
+
+/* 把码点按 UTF-8 追加到 text；分配失败时置 *failed */
+static void json_append_utf8(da_str *text,unsigned long code,int *failed){
+    char buf[4];
+    size_t n=0;
+    if(code<0x80){
+        buf[n++]=(char)code;
+    }else if(code<0x800){
+        buf[n++]=(char)(0xC0|(code>>6));
+        buf[n++]=(char)(0x80|(code&0x3F));
+    }else if(code<0x10000){
+        buf[n++]=(char)(0xE0|(code>>12));
+        buf[n++]=(char)(0x80|((code>>6)&0x3F));
+        buf[n++]=(char)(0x80|(code&0x3F));
+    }else{
+        buf[n++]=(char)(0xF0|(code>>18));
+        buf[n++]=(char)(0x80|((code>>12)&0x3F));
+        buf[n++]=(char)(0x80|((code>>6)&0x3F));
+        buf[n++]=(char)(0x80|(code&0x3F));
+    }
+    *failed|=da_add_range(sizeof(char),text,buf,n);
+}
+
+/* 解析 \uXXXX（file[pos] 是 'u'），UTF-8 追加到 text，返回消费的字符数。
+   高代理项后面必须紧跟 \uXXXX 低代理项，落单的代理项返回 0 */
+static size_t json_parse_esc_unicode(const char *file,size_t pos,da_str *text,int *failed){
+    unsigned long code=json_parse_hex4(file,pos+1);
+    if(code==(unsigned long)-1){
+        return 0;
+    }
+
+    size_t used=6;   /* \uXXXX */
+    if(code>=0xD800&&code<=0xDBFF){
+        /* pos 是 'u'，所以下一个转义的反斜杠在 pos+5 */
+        if(file[pos+5]!='\\'||file[pos+6]!='u'){
+            return 0;
+        }
+        unsigned long low=json_parse_hex4(file,pos+7);
+        if(low<0xDC00||low>0xDFFF){
+            return 0;
+        }
+        code=0x10000+((code-0xD800)<<10)+(low-0xDC00);
+        used=12;
+    }else if(code>=0xDC00&&code<=0xDFFF){
+        return 0;
+    }
+
+    json_append_utf8(text,code,failed);
+    return used;
+}
+
+/* 处理 file[*j] 处的转义序列（file[*j] 是反斜杠），解码结果追加到 text，
+   *j 移到转义之后；不是合法转义时返回 1。
+   JSON 只认 \" \\ \/ \b \f \n \r \t \uXXXX，没有 C 里的 \a \v \xHH \NNN */
+static int json_parse_escape(const char *file,size_t *j,da_str *text,int *failed){
+    char e=file[*j+1];
+    char ch=e;
+    if(e=='u'){
+        size_t used=json_parse_esc_unicode(file,*j+1,text,failed);
+        if(used==0){
+            return 1;
+        }
+        *j+=used;
+        return 0;
+    }
+
+    switch(e){
+    case 'b':
+        ch='\b';
+        break;
+    case 'f':
+        ch='\f';
+        break;
+    case 'n':
+        ch='\n';
+        break;
+    case 'r':
+        ch='\r';
+        break;
+    case 't':
+        ch='\t';
+        break;
+    case '\"':
+    case '\\':
+    case '/':
+        break;
+    default:
+        return 1;
+    }
+    *failed|=da_add(sizeof(char),text,&ch);
+    *j+=2;
+    return 0;
+}
+
+/* 校验 file[pos] 处的多字节 UTF-8 序列，返回它占的字节数（2~4）。
+   截断、过长编码、代理区、超出 U+10FFFF 都返回 0 */
+static size_t json_utf8_len(const char *file,size_t pos){
+    unsigned char c=(unsigned char)file[pos];
+    unsigned long code;
+    unsigned long min;
+    size_t n;
+    if(c>=0xC2&&c<=0xDF){
+        n=2;
+        code=(unsigned long)(c&0x1F);
+        min=0x80;
+    }else if(c>=0xE0&&c<=0xEF){
+        n=3;
+        code=(unsigned long)(c&0x0F);
+        min=0x800;
+    }else if(c>=0xF0&&c<=0xF4){
+        n=4;
+        code=(unsigned long)(c&0x07);
+        min=0x10000;
+    }else{
+        return 0;
+    }
+
+    for(size_t k=1;k<n;k++){
+        unsigned char cc=(unsigned char)file[pos+k];
+        if((cc&0xC0)!=0x80){
+            return 0;
+        }
+        code=(code<<6)|(unsigned long)(cc&0x3F);
+    }
+    if(code<min||code>0x10FFFF||(code>=0xD800&&code<=0xDFFF)){
+        return 0;
+    }
+    return n;
+}
+
+/* 解析一个字符串字面量（file[i] 必须是 '"'），返回 malloc 的以 '\0' 结尾的文本，
+   由调用者 free；语法错误或分配失败返回 NULL。
+   严格按 RFC 8259：不允许裸控制字符，裸字节必须是合法 UTF-8 */
+static char *json_parse_string(const char *file,size_t *i){
+#define i (*i)
+
+    if(file[i]!='\"'){
+        JSON_SYNTAX_ERROR(i);
+        return NULL;
+    }
+
+    da_str text;
+    da_init(&text);
+    int failed=0;
+
+    size_t run=i+1;   /* 还没追加的普通字符起点 */
+    size_t j=i+1;
+    for(;;){
+        unsigned char c=(unsigned char)file[j];
+        if(c=='\"'){
+            failed|=confc_append_range(&text,&file[run],&file[j]);
+            j++;
+            break;
+        }
+        if(c<0x20){
+            JSON_SYNTAX_ERROR(j);   /* 到 '\0' 还没闭合，或出现了裸控制字符 */
+            failed=1;
+            break;
+        }
+        if(c=='\\'){
+            failed|=confc_append_range(&text,&file[run],&file[j]);
+            if(json_parse_escape(file,&j,&text,&failed)!=0){
+                JSON_SYNTAX_ERROR(j);
+                failed=1;
+                break;
+            }
+            run=j;
+            continue;
+        }
+        if(c<0x80){
+            j++;
+            continue;
+        }
+
+        size_t n=json_utf8_len(file,j);
+        if(n==0){
+            JSON_SYNTAX_ERROR(j);
+            failed=1;
+            break;
+        }
+        j+=n;
+    }
+
+    failed|=da_add(sizeof(char),&text,"");
+    if(failed||text.arr==NULL){
+        da_clear(&text);
+        return NULL;
+    }
+    i=j;
+    return text.arr;
+
+#undef i
+}
+
+/* 把 json_parse_string 的文本包成字符串节点；text 为 NULL 时错误已经记过 */
+static json_type_t *json_make_string(char *text){
+    if(text==NULL){
+        return NULL;
+    }
+    json_type_t *value=json_new_node(sizeof(json_string_t),JSON_STRING);
+    if(value==NULL){
+        free(text);
+        return NULL;
+    }
+    ((json_string_t *)value)->str=text;
+    return value;
+}
+
+/* 把已经过文法校验的十进制整数文本（-?(0|[1-9][0-9]*)）转成 long；
+   放不进 long 时返回 0，由调用方退化成浮点 */
+static int json_text_to_long(const char *text,size_t len,long *out){
+    size_t k=0;
+    int neg=0;
+    if(text[k]=='-'){
+        neg=1;
+        k++;
+    }
+
+    unsigned long acc=0;
+    for(;k<len;k++){
+        unsigned long d=(unsigned long)(text[k]-'0');
+        if(acc>(~(unsigned long)0-d)/10){
+            return 0;
+        }
+        acc=acc*10+d;
+    }
+
+    if(neg){
+        if(acc>(unsigned long)LONG_MAX+1UL){
+            return 0;
+        }
+        *out=(long)(0-acc);
+    }else{
+        if(acc>(unsigned long)LONG_MAX){
+            return 0;
+        }
+        *out=(long)acc;
+    }
+    return 1;
+}
+
+/* 浮点交给 strtod：文本已经过文法校验，strtod 不会越出这段文本 */
+static json_type_t *json_make_float(const char *text,size_t len){
+    char *buf=malloc(len+1);
+    if(buf==NULL){
+        confc_log_err("json_make_float: malloc %zu bytes failed: %s\n",len+1,strerror(errno));
+        return NULL;
+    }
+    memcpy(buf,text,len);
+    buf[len]='\0';
+
+    json_type_t *value=json_new_node(sizeof(json_float_t),JSON_FLOAT);
+    if(value!=NULL){
+        ((json_float_t *)value)->v=strtod(buf,NULL);
+    }
+    free(buf);
+    return value;
+}
+
+/* 解析一个数字，严格按 RFC 8259 的文法：
+   -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+   没有小数部分和指数的记成 JSON_INTEGER，放不进 long 时退化成 JSON_FLOAT。
+   数字后面该是分隔符，交给调用方检查 */
+static json_type_t *json_parse_number(const char *file,size_t *i){
+#define i (*i)
+
+    size_t start=i;
+    size_t j=i;
+    int is_float=0;
+
+    if(file[j]=='-'){
+        j++;
+    }
+    if(file[j]=='0'){
+        j++;   /* 前导 0 后面不能再跟数字，"01" 由调用方的分隔符检查拒绝 */
+    }else if(file[j]>='1'&&file[j]<='9'){
+        while(file[j]>='0'&&file[j]<='9'){
+            j++;
+        }
+    }else{
+        JSON_SYNTAX_ERROR(j);
+        return NULL;
+    }
+
+    if(file[j]=='.'){
+        is_float=1;
+        j++;
+        if(file[j]<'0'||file[j]>'9'){
+            JSON_SYNTAX_ERROR(j);
+            return NULL;
+        }
+        while(file[j]>='0'&&file[j]<='9'){
+            j++;
+        }
+    }
+    if(file[j]=='e'||file[j]=='E'){
+        is_float=1;
+        j++;
+        if(file[j]=='+'||file[j]=='-'){
+            j++;
+        }
+        if(file[j]<'0'||file[j]>'9'){
+            JSON_SYNTAX_ERROR(j);
+            return NULL;
+        }
+        while(file[j]>='0'&&file[j]<='9'){
+            j++;
+        }
+    }
+
+    json_type_t *value=NULL;
+    long iv=0;
+    if(!is_float&&json_text_to_long(&file[start],j-start,&iv)){
+        value=json_new_node(sizeof(json_integer_t),JSON_INTEGER);
+        if(value!=NULL){
+            ((json_integer_t *)value)->v=iv;
+        }
+    }else{
+        value=json_make_float(&file[start],j-start);
+    }
+    if(value==NULL){
+        return NULL;
+    }
+
+    i=j;
+    return value;
+
+#undef i
+}
+
+/* 解析 true / false / null；后面该是分隔符，交给调用方检查 */
+static json_type_t *json_parse_literal(const char *file,size_t *i){
+#define i (*i)
+
+    size_t len=0;
+    json_type_t *value=NULL;
+    if(strncmp(&file[i],"true",4)==0){
+        len=4;
+        value=json_new_node(sizeof(json_boolean_t),JSON_BOOLEAN);
+        if(value!=NULL){
+            ((json_boolean_t *)value)->v=1;
+        }
+    }else if(strncmp(&file[i],"false",5)==0){
+        len=5;
+        value=json_new_node(sizeof(json_boolean_t),JSON_BOOLEAN);
+    }else if(strncmp(&file[i],"null",4)==0){
+        len=4;
+        value=json_new_node(sizeof(json_type_t),JSON_NULL);
+    }else{
+        JSON_SYNTAX_ERROR(i);
+        return NULL;
+    }
+    if(value==NULL){
+        return NULL;
+    }
+
+    i+=len;
+    return value;
+
+#undef i
+}
+
+static json_type_t *json_parse_value(const char *file,size_t *i,int depth){
+#define i (*i)
+
+    json_skip_space(file,&i);
+    char c=file[i];
+    if(c=='{'||c=='['){
+        /* 层数要在这里拦：解析是递归的，不设限的话 "[[[[..." 会把栈打爆 */
+        if(depth>=JSON_MAX_DEPTH){
+            confc_log_err("json_parse_value: nesting deeper than %d levels\n",JSON_MAX_DEPTH);
+            return NULL;
+        }
+        if(c=='{'){
+            return json_parse_object(file,&i,depth);
+        }
+        return json_parse_array(file,&i,depth);
+    }
+    if(c=='\"'){
+        return json_make_string(json_parse_string(file,&i));
+    }
+    if(c=='t'||c=='f'||c=='n'){
+        return json_parse_literal(file,&i);
+    }
+    if(c=='-'||(c>='0'&&c<='9')){
+        return json_parse_number(file,&i);
+    }
+
+    JSON_SYNTAX_ERROR(i);
+    return NULL;
+
+#undef i
+}
+
+static json_type_t *json_parse_array(const char *file,size_t *i,int depth){
+#define i (*i)
+
+    json_type_t *value=json_new_node(sizeof(json_array_t),JSON_ARRAY);
+    if(value==NULL){
+        return NULL;
+    }
+    json_array_t *arr=(json_array_t *)value;
+
+    i++;   /* '[' */
+    json_skip_space(file,&i);
+    if(file[i]==']'){
+        i++;
+        return value;
+    }
+
+    for(;;){
+        json_type_t *item=json_parse_value(file,&i,depth+1);
+        if(item==NULL){
+            break;   /* 错误已经记过 */
+        }
+        if(json_array_append(arr,item)!=0){
+            json_free_value(item);
+            break;
+        }
+
+        json_skip_space(file,&i);
+        if(file[i]==','){
+            i++;
+            continue;
+        }
+        if(file[i]==']'){
+            i++;
+            return value;
+        }
+        JSON_SYNTAX_ERROR(i);
+        break;
+    }
+
+    json_free_value(value);
+    return NULL;
+
+#undef i
+}
+
+static json_type_t *json_parse_object(const char *file,size_t *i,int depth){
+#define i (*i)
+
+    json_type_t *value=json_new_node(sizeof(json_object_t),JSON_OBJECT);
+    if(value==NULL){
+        return NULL;
+    }
+    json_object_t *object=(json_object_t *)value;
+
+    i++;   /* '{' */
+    json_skip_space(file,&i);
+    if(file[i]=='}'){
+        i++;
+        return value;
+    }
+
+    for(;;){
+        json_skip_space(file,&i);
+        char *key=json_parse_string(file,&i);
+        if(key==NULL){
+            break;   /* 错误已经记过 */
+        }
+
+        json_skip_space(file,&i);
+        if(file[i]!=':'){
+            JSON_SYNTAX_ERROR(i);
+            free(key);
+            break;
+        }
+        i++;
+
+        json_type_t *member=json_parse_value(file,&i,depth+1);
+        if(member==NULL){
+            free(key);
+            break;
+        }
+        if(json_object_append(object,key,member)!=0){
+            free(key);
+            json_free_value(member);
+            break;
+        }
+
+        json_skip_space(file,&i);
+        if(file[i]==','){
+            i++;
+            continue;
+        }
+        if(file[i]=='}'){
+            i++;
+            return value;
+        }
+        JSON_SYNTAX_ERROR(i);
+        break;
+    }
+
+    json_free_value(value);
+    return NULL;
+
+#undef i
+}
+
+static json_type_t *json_parse_document(const char *file,size_t *i){
+#define i (*i)
+
+    /* RFC 8259 允许解析时忽略开头的 UTF-8 BOM */
+    if((unsigned char)file[0]==0xEF&&(unsigned char)file[1]==0xBB&&(unsigned char)file[2]==0xBF){
+        i=3;
+    }
+
+    json_type_t *root=json_parse_value(file,&i,0);
+    if(root==NULL){
+        return NULL;   /* 错误已经记过 */
+    }
+
+    json_skip_space(file,&i);
+    if(file[i]!='\0'){
+        JSON_SYNTAX_ERROR(i);   /* 根值后面只允许空白 */
+        json_free_value(root);
+        return NULL;
+    }
+    return root;
+
+#undef i
+}
+
+json_t json_load(const char *filename){
+    json_t ret={NULL};
+    if(filename==NULL){
+        return ret;
+    }
+    int fd=open(filename,O_RDONLY);
+    if(fd==-1){
+        confc_log_err("json_load: open %s failed: %s\n",filename,strerror(errno));
+        return ret;
+    }
+
+    struct stat status;
+    if(fstat(fd,&status)!=0){
+        confc_log_err("json_load: fstat %s failed: %s\n",filename,strerror(errno));
+        close(fd);
+        return ret;
+    }
+    char *mem=malloc(status.st_size+1);
+    if(!mem){
+        confc_log_err("json_load: malloc %zu bytes failed: %s\n",(size_t)(status.st_size+1),strerror(errno));
+        close(fd);
+        return ret;
+    }
+    ssize_t got=0;
+    while(got<(ssize_t)status.st_size){
+        ssize_t n=read(fd,mem+got,status.st_size-got);
+        if(n<=0){
+            if(n==-1&&errno==EINTR){
+                continue;
+            }
+            if(n==-1){
+                confc_log_err("json_load: read %s failed: %s\n",filename,strerror(errno));
+            }
+            break;
+        }
+        got+=n;
+    }
+    close(fd);
+
+    mem[got]='\0';
+    ret=json_load_from_memory(mem);
+    free(mem);
+    return ret;
+}
+
+json_t json_load_from_memory(const char *file){
+    json_t ret={NULL};
+    if(file==NULL){
+        return ret;
+    }
+    size_t i=0;
+    ret.root=json_parse_document(file,&i);
+    return ret;
+}
+
+void json_unload(json_t *file){
+    if(file==NULL){
+        return;
+    }
+    json_free_value(file->root);
+    file->root=NULL;
+}
+
 #ifndef DARRAY_H
 
 /* 动态数组头：不直接按具体元素类型去别名访问调用方的 darray_t(T)，
@@ -4600,6 +5543,8 @@ int da_clear(void *array){
 #undef confc_log_err
 #undef toml_value_end
 #undef IS_LEGAL
+#undef JSON_MAX_DEPTH
+#undef JSON_SYNTAX_ERROR
 
 #endif
 
