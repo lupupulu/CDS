@@ -464,6 +464,47 @@ json_type_t *json_lookup_object(json_object_t *object,const char *name);
 /* value 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空） */
 int json_is_null(json_type_t *tp);
 
+
+
+#ifdef RBTREE_H
+
+/* 四种缓存是同一个结构：红黑树 + 逻辑时钟 + 容量上限 + 淘汰期限 */
+typedef struct {
+    rbtree_t tree;
+    size_t clock;      /* 逻辑时钟：每次查找加 1 */
+    size_t capacity;   /* 条目数上限，0 表示不限制 */
+    size_t max_age;    /* 多少次查找没被查过就淘汰，0 表示不按期限淘汰 */
+}confc_cache_t;
+
+typedef confc_cache_t ini_cache_t;
+/* capacity：条目数上限；max_age：多少次查找没被查过就淘汰；0 表示不限制 */
+void ini_init_cache(ini_cache_t *cache,size_t capacity,size_t max_age);
+const char *ini_find_with_cache(ini_t *file,ini_cache_t *cache,const char *key);
+void ini_free_cache(ini_cache_t *cache);
+/* 删掉超过期限没被查过的条目，返回删掉的条数 */
+size_t ini_cache_trim(ini_cache_t *cache);
+
+typedef confc_cache_t toml_cache_t;
+void toml_init_cache(toml_cache_t *cache,size_t capacity,size_t max_age);
+toml_type_t *toml_find_with_cache(toml_t *file,toml_cache_t *cache,const char *key);
+void toml_free_cache(toml_cache_t *cache);
+size_t toml_cache_trim(toml_cache_t *cache);
+
+typedef confc_cache_t yaml_cache_t;
+void yaml_init_cache(yaml_cache_t *cache,size_t capacity,size_t max_age);
+yaml_type_t *yaml_find_with_cache(yaml_t *file,yaml_cache_t *cache,const char *key);
+void yaml_free_cache(yaml_cache_t *cache);
+size_t yaml_cache_trim(yaml_cache_t *cache);
+
+typedef confc_cache_t json_cache_t;
+void json_init_cache(json_cache_t *cache,size_t capacity,size_t max_age);
+json_type_t *json_find_with_cache(json_t *file,json_cache_t *cache,const char *key);
+void json_free_cache(json_cache_t *cache);
+size_t json_cache_trim(json_cache_t *cache);
+
+#endif
+
+
 #ifdef CONFC_IMPLEMENTATION
 
 #include <stdio.h>
@@ -5463,6 +5504,249 @@ void json_unload(json_t *file){
     json_free_value(file->root);
     file->root=NULL;
 }
+
+/* ---------- 带缓存的查找 ---------- */
+
+#ifdef RBTREE_H
+
+/* 四种缓存是同一棵红黑树加三个计数：键是指向 key 字符串拷贝的 char *，
+   值是 *_find 返回的那个指针和它最后一次被查时的逻辑时钟。
+   指针指向 file 里的内容，所以 file 被改动或卸载之后，缓存里的值就不能再用了。
+   缓存里没有的键才去 file 里找；查过文档的键都存进缓存，没找到的记成 NULL，
+   下次连文档都不用再查。file 为 NULL 时没有文档可查，不往缓存里记。
+   淘汰有两条线：超过 max_age 次查找没被查过的条目算超期，存新条目和 trim 时清；
+   条目数超过 capacity 时从最久没被查的开始删。两者都是 0（不限制）时缓存只增不减；
+   上限和期限在 init 时定下来，要改就先 free 再 init */
+typedef struct {
+    void *ptr;     /* *_find 返回的指针；文档里没有这个键时是 NULL */
+    size_t last;   /* 最后一次被查时的 clock */
+}confc_cache_entry_t;
+
+typedef rbtree_key_t(char *,confc_cache_entry_t) confc_cache_pair_t;
+
+static int confc_cache_cmp(void *a,void *b){
+    return strcmp(*(char **)a,*(char **)b);
+}
+
+static void confc_cache_init(confc_cache_t *cache,size_t capacity,size_t max_age){
+    if(cache==NULL){
+        confc_log_err("confc_cache_init: cache is NULL\n");
+        return;
+    }
+    if(rbtree_init(&cache->tree,sizeof(char *),sizeof(confc_cache_entry_t),confc_cache_cmp)!=0){
+        confc_log_err("confc_cache_init: init failed\n");
+    }
+    cache->clock=0;
+    cache->capacity=capacity;
+    cache->max_age=max_age;
+}
+
+/* 缓存命中返回 1，值写进 *out（没找到过的键也在缓存里，值是 NULL）；未命中返回 0。
+   每次调用把逻辑时钟加 1，命中的条目记下这次的时钟 */
+static int confc_cache_get(confc_cache_t *cache,const char *key,void **out){
+    if(cache==NULL||key==NULL){
+        return 0;
+    }
+    cache->clock++;
+
+    char *k=(char *)key;
+    confc_cache_pair_t *pair=(confc_cache_pair_t *)rbtree_find(&cache->tree,&k);
+    if(pair==NULL){
+        return 0;
+    }
+    pair->value.last=cache->clock;
+    *out=pair->value.ptr;
+    return 1;
+}
+
+/* 摘掉一个条目：树按 key 找到节点并释放它，之后再放掉键名的拷贝 */
+static void confc_cache_erase(confc_cache_t *cache,char *k){
+    rbtree_erase(&cache->tree,&k);
+    free(k);
+}
+
+/* 删掉超过期限没被查过的条目，返回删掉的条数；没设期限时什么都不做 */
+static size_t confc_cache_drop_expired(confc_cache_t *cache){
+    if(cache==NULL||cache->max_age==0){
+        return 0;
+    }
+
+    size_t removed=0;
+    for(size_t i=0;i<rbtree_size(&cache->tree);){
+        confc_cache_pair_t *pair=(confc_cache_pair_t *)rbtree_at(&cache->tree,i);
+        if(pair==NULL){
+            break;
+        }
+        /* last 只会是过去的时钟读数，差值不会下溢 */
+        if(cache->clock-pair->value.last>cache->max_age){
+            confc_cache_erase(cache,pair->key);   /* 删掉后后面的条目往前挪，i 不动 */
+            removed++;
+        }else{
+            i++;
+        }
+    }
+    return removed;
+}
+
+/* 超过容量上限时，从最久没被查的条目开始删到不超为止 */
+static void confc_cache_enforce_capacity(confc_cache_t *cache){
+    if(cache==NULL){
+        return;
+    }
+    while(cache->capacity>0&&rbtree_size(&cache->tree)>cache->capacity){
+        confc_cache_pair_t *oldest=NULL;
+        for(size_t i=0;i<rbtree_size(&cache->tree);i++){
+            confc_cache_pair_t *pair=(confc_cache_pair_t *)rbtree_at(&cache->tree,i);
+            if(pair!=NULL&&(oldest==NULL||pair->value.last<oldest->value.last)){
+                oldest=pair;
+            }
+        }
+        if(oldest==NULL){
+            break;
+        }
+        confc_cache_erase(cache,oldest->key);
+    }
+}
+
+/* 把 key 和查到的值存进缓存，key 拷贝一份；value 可以是 NULL（文档里没有这个键）。
+   存之前先清掉超期条目，免得为了腾位置把还新鲜的条目挤出去 */
+static void confc_cache_put(confc_cache_t *cache,const char *key,void *value){
+    if(cache==NULL||key==NULL){
+        return;
+    }
+    confc_cache_drop_expired(cache);
+
+    confc_cache_pair_t pair;
+    pair.key=malloc(strlen(key)+1);
+    if(pair.key==NULL){
+        confc_log_err("confc_cache_put: malloc %zu bytes failed: %s\n",strlen(key)+1,strerror(errno));
+        return;
+    }
+    strcpy(pair.key,key);
+    pair.value.ptr=value;
+    pair.value.last=cache->clock;
+    /* 返回非 0 要么是键已经在树里（这份拷贝没用上），要么是插入失败，两种都得放掉它 */
+    if(rbtree_insert(&cache->tree,&pair)!=0){
+        free(pair.key);
+    }
+    confc_cache_enforce_capacity(cache);
+}
+
+/* 先放掉每个条目里拷贝的 key，再清空树；clock / capacity / max_age 保留 */
+static void confc_cache_free(confc_cache_t *cache){
+    if(cache==NULL){
+        confc_log_err("confc_cache_free: cache is NULL\n");
+        return;
+    }
+    size_t size=rbtree_size(&cache->tree);
+    for(size_t i=0;i<size;i++){
+        confc_cache_pair_t *pair=(confc_cache_pair_t *)rbtree_at(&cache->tree,i);
+        free(pair->key);
+    }
+    rbtree_clear(&cache->tree);
+}
+
+void ini_init_cache(ini_cache_t *cache,size_t capacity,size_t max_age){
+    confc_cache_init(cache,capacity,max_age);
+}
+
+const char *ini_find_with_cache(ini_t *file,ini_cache_t *cache,const char *key){
+    void *hit=NULL;
+    if(confc_cache_get(cache,key,&hit)){
+        return (const char *)hit;
+    }
+
+    const char *value=ini_find(file,key);
+    if(file!=NULL){
+        confc_cache_put(cache,key,(void *)value);
+    }
+    return value;
+}
+
+void ini_free_cache(ini_cache_t *cache){
+    confc_cache_free(cache);
+}
+
+size_t ini_cache_trim(ini_cache_t *cache){
+    return confc_cache_drop_expired(cache);
+}
+
+void toml_init_cache(toml_cache_t *cache,size_t capacity,size_t max_age){
+    confc_cache_init(cache,capacity,max_age);
+}
+
+toml_type_t *toml_find_with_cache(toml_t *file,toml_cache_t *cache,const char *key){
+    void *hit=NULL;
+    if(confc_cache_get(cache,key,&hit)){
+        return (toml_type_t *)hit;
+    }
+
+    toml_type_t *value=toml_find(file,key);
+    if(file!=NULL){
+        confc_cache_put(cache,key,value);
+    }
+    return value;
+}
+
+void toml_free_cache(toml_cache_t *cache){
+    confc_cache_free(cache);
+}
+
+size_t toml_cache_trim(toml_cache_t *cache){
+    return confc_cache_drop_expired(cache);
+}
+
+void yaml_init_cache(yaml_cache_t *cache,size_t capacity,size_t max_age){
+    confc_cache_init(cache,capacity,max_age);
+}
+
+yaml_type_t *yaml_find_with_cache(yaml_t *file,yaml_cache_t *cache,const char *key){
+    void *hit=NULL;
+    if(confc_cache_get(cache,key,&hit)){
+        return (yaml_type_t *)hit;
+    }
+
+    yaml_type_t *value=yaml_find(file,key);
+    if(file!=NULL){
+        confc_cache_put(cache,key,value);
+    }
+    return value;
+}
+
+void yaml_free_cache(yaml_cache_t *cache){
+    confc_cache_free(cache);
+}
+
+size_t yaml_cache_trim(yaml_cache_t *cache){
+    return confc_cache_drop_expired(cache);
+}
+
+void json_init_cache(json_cache_t *cache,size_t capacity,size_t max_age){
+    confc_cache_init(cache,capacity,max_age);
+}
+
+json_type_t *json_find_with_cache(json_t *file,json_cache_t *cache,const char *key){
+    void *hit=NULL;
+    if(confc_cache_get(cache,key,&hit)){
+        return (json_type_t *)hit;
+    }
+
+    json_type_t *value=json_find(file,key);
+    if(file!=NULL){
+        confc_cache_put(cache,key,value);
+    }
+    return value;
+}
+
+void json_free_cache(json_cache_t *cache){
+    confc_cache_free(cache);
+}
+
+size_t json_cache_trim(json_cache_t *cache){
+    return confc_cache_drop_expired(cache);
+}
+
+#endif
 
 #ifndef DARRAY_H
 

@@ -1,15 +1,16 @@
 # 项目
 
-CDS 是一组**单头文件**形式的 C99 工具库，共四个部分：
+CDS 是一组**单头文件**形式的 C99 工具库，共五个部分：
 
 | 文件 | 内容 | 前缀 |
 |---|---|---|
-| `confc.h` | INI / TOML 配置的解析、查找与写出；路径查找、转义、字符串转换 | `confc_` `ini_` `toml_` |
+| `confc.h` | INI / TOML / YAML / JSON 配置的解析、查找与写出；路径查找、转义、字符串转换 | `confc_` `ini_` `toml_` `yaml_` `json_` |
 | `darray.h` | 动态数组 | `da_` |
 | `input.h` | 终端行输入 / 按键处理 | `input_` |
 | `bitmap.h` | 位图 | `bm_` |
+| `rbtree.h` | 红黑树（按键排序的键值对容器） | `rbtree_` |
 
-- `bitmap.h` 独立；`confc.h`、`input.h` 在未包含 `darray.h` 时各自内嵌一份最小实现。
+- `bitmap.h`、`rbtree.h` 独立；`confc.h`、`input.h` 在未包含 `darray.h` 时各自内嵌一份最小实现。
 - 与 `darray.h` 同用时，仍要在同一个 `.c` 里定义 `DARRAY_IMPLEMENTATION`，否则 `da_*` 没有实现（链接错误）。
 - 任务只提到某一部分时，不要修改其他部分，也不要顺手重构、改格式或改无关注释。跨文件改动（如调整 `da_*` 的语义、返回码、日志格式）必须同步 `confc.h`、`input.h` 里的内嵌副本。
 - `README.md` 面向使用者：公开 API、行为、已知限制变化时同步更新 README 和头文件里的注释。
@@ -211,7 +212,7 @@ cc -std=c99 -O3 -flto -Wall -Wextra -I. .t/confc.c -o .t/confc-o3
 cc -std=c99 -fsanitize=address,undefined -g -I. .t/confc.c -o .t/confc-asan
 ```
 
-其余三个头文件把宏和文件名换成 `DARRAY_`、`INPUT_`、`BITMAP_` 即可。编译时加 `-DCONFC_DEBUG_OUTPUT`（或对应的 `DARRAY_` / `INPUT_` / `BITMAP_`）可以打开日志。测试文件放 `.t/`，不要提交生成的二进制。
+其余四个头文件把宏和文件名换成 `DARRAY_`、`INPUT_`、`BITMAP_`、`RBTREE_` 即可。编译时加 `-DCONFC_DEBUG_OUTPUT`（或对应的 `DARRAY_` / `INPUT_` / `BITMAP_` / `RBTREE_`）可以打开日志。测试文件放 `.t/`，不要提交生成的二进制。
 
 注意：`input.h` 现有若干 `void f()` 形式的无原型声明和未使用参数，clang 的 `-pedantic-errors` 会直接报错；这是历史遗留，不是新改动引入的，新代码写 `void f(void)` 即可，不要顺手重写无关函数。
 

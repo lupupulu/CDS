@@ -59,6 +59,20 @@ tips = [
     '<code>BITMAP_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
 ]
 
+[headers.rbtree]
+title = 'rbtree.h'
+chm_label = 'rbtree.h - red-black tree'
+subtitle = '红黑树'
+lead = '按键排序的键值对容器：节点里存的是键值的拷贝，查找、插入、删除都是 O(log n)；每个节点记着子树里的节点数，所以也能按名次取节点。'
+tips = [
+    '先 <code>rbtree_init</code>（传入 key / value 的字节数和比较函数），结束用 <code>rbtree_clear</code> 释放所有节点。',
+    '键值结构用 <code>rbtree_key_t(K,V)</code> 声明，key 必须排在前面；传给 insert / find / erase 的都是它的地址。',
+    '比较函数约定：a 排在 b 前面返回负数，相等返回 0，排在后面返回正数（和 strcmp、qsort 一致）。',
+    '<code>rbtree_insert</code>：0 新增，1 键已存在并覆盖了 value，127 参数非法或分配失败。',
+    '键值负载按 <code>size_t</code> 对齐（64 位下 8 字节），对齐要求更高的类型不要直接当键值。',
+    '<code>RBTREE_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
+]
+
 # ---------- 类型 ----------
 
 [types.ini_pair_t]
@@ -154,6 +168,21 @@ brief = 'JSON 对象。pairs 保持插入顺序，查找是线性扫描；重复
 [types.json_t]
 brief = 'JSON 文档根。文档可以是对象、数组或标量，所以单独包一层；解析失败时 root 为 NULL。'
 
+[types.confc_cache_t]
+brief = '四种查找缓存的共同结构：一棵红黑树（键是完整键名的拷贝，值是查到的指针和它最后一次被查的逻辑时钟），加上逻辑时钟 clock、条目数上限 capacity 和淘汰期限 max_age。'
+
+[types.ini_cache_t]
+brief = 'INI 查找缓存，结构和 confc_cache_t 相同；树里存的是 ini_find 返回的指针。'
+
+[types.toml_cache_t]
+brief = 'TOML 查找缓存，结构和 confc_cache_t 相同；树里存的是 toml_find 返回的指针。'
+
+[types.yaml_cache_t]
+brief = 'YAML 查找缓存，结构和 confc_cache_t 相同；树里存的是 yaml_find 返回的指针。'
+
+[types.json_cache_t]
+brief = 'JSON 查找缓存，结构和 confc_cache_t 相同；树里存的是 json_find 返回的指针。'
+
 [types.input_key_func]
 brief = '按键回调。回调里可以直接调用 input_* 编辑函数修改触发它的那个缓冲区。'
 
@@ -166,6 +195,15 @@ brief = '一次输入会话的缓冲区与状态。由 input_init 初始化、in
 [types.bitmap_t]
 brief = '位图对象。data 是按 32 位一组存放的位，size 是位数。'
 
+[types.rbtree_cmp_func]
+brief = '键的比较函数：a 排在 b 前面返回负数，相等返回 0，排在后面返回正数（和 strcmp、qsort 一致）。'
+
+[types.rbtree_node_t]
+brief = '红黑树节点。children[0] 是左孩子、children[1] 是右孩子，size 是子树里的节点数（含自己），color 为 0 黑 1 红；尾部柔性数组 key 里依次放着 key 和 value 的字节。'
+
+[types.rbtree_t]
+brief = '一棵红黑树。root 是根节点（空树为 NULL），ksize / vsize 是键和值各占的字节数，cmp 是键的比较函数。'
+
 # ---------- 宏 ----------
 
 [macros.darray_t]
@@ -176,6 +214,9 @@ brief = '传给 input_set_mode，关闭回显。'
 
 [macros.IN_NO_HANDLE_CHAR]
 brief = '传给 input_set_mode，跳过按键分发，把读到的字节原样插入。'
+
+[macros.rbtree_key_t]
+brief = '声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，typedef rbtree_key_t(int,char *) kv_t; 是一个类型。key 必须排在前面。'
 
 # ---------- INI ----------
 
@@ -317,6 +358,56 @@ brief = '在 object 里找名字为 name 的子对象；不是对象返回 NULL�
 [functions.json_is_null]
 brief = 'tp 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空）。'
 
+# ---------- 带缓存的查找（需要先包含 rbtree.h） ----------
+
+[functions.ini_init_cache]
+brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 ini_find_with_cache；已经装过东西的缓存要先 free 再 init。'
+
+[functions.ini_find_with_cache]
+brief = '先查缓存，命中直接返回；没命中才调 ini_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 ini_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+
+[functions.ini_free_cache]
+brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
+
+[functions.toml_init_cache]
+brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 toml_find_with_cache；已经装过东西的缓存要先 free 再 init。'
+
+[functions.toml_find_with_cache]
+brief = '先查缓存，命中直接返回；没命中才调 toml_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 toml_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+
+[functions.toml_free_cache]
+brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
+
+[functions.yaml_init_cache]
+brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 yaml_find_with_cache；已经装过东西的缓存要先 free 再 init。'
+
+[functions.yaml_find_with_cache]
+brief = '先查缓存，命中直接返回；没命中才调 yaml_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 yaml_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+
+[functions.yaml_free_cache]
+brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
+
+[functions.json_init_cache]
+brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 json_find_with_cache；已经装过东西的缓存要先 free 再 init。'
+
+[functions.json_find_with_cache]
+brief = '先查缓存，命中直接返回；没命中才调 json_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 json_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+
+[functions.json_free_cache]
+brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
+
+[functions.ini_cache_trim]
+brief = '删掉超过期限没被查过的条目，返回删掉的条数；没设期限或 cache 为 NULL 时返回 0。'
+
+[functions.toml_cache_trim]
+brief = '删掉超过期限没被查过的条目，返回删掉的条数；没设期限或 cache 为 NULL 时返回 0。'
+
+[functions.yaml_cache_trim]
+brief = '删掉超过期限没被查过的条目，返回删掉的条数；没设期限或 cache 为 NULL 时返回 0。'
+
+[functions.json_cache_trim]
+brief = '删掉超过期限没被查过的条目，返回删掉的条数；没设期限或 cache 为 NULL 时返回 0。'
+
 # ---------- darray ----------
 
 [functions.da_init]
@@ -436,3 +527,26 @@ brief = '把第 i 位设为 v（0 清、非 0 置）；i 越界直接忽略。'
 
 [functions.bm_push]
 brief = '在末尾追加一位 v，必要时扩容并清零新的存储字。'
+
+# ---------- rbtree ----------
+
+[functions.rbtree_init]
+brief = '把树清空，并记下 key / value 的字节数和比较函数。成功 0；t 或 cmp 为 NULL 返回 1（cmp 为 NULL 时树仍会被清空、cmp 置 NULL，之后的 insert / erase / find 都按失败处理）。'
+
+[functions.rbtree_insert]
+brief = '插入一个键值对，节点里存的是拷贝。新增返回 0；键已存在时只覆盖 value，返回 1；参数非法或分配失败返回 127。'
+
+[functions.rbtree_erase]
+brief = '删除键等于 key 的节点并修复红黑性质。成功 0；键不存在或参数为 NULL 返回 1。'
+
+[functions.rbtree_find]
+brief = '返回节点里那份键值对的地址（key 在前、value 在后，归树所有，不要 free）；找不到或参数为 NULL 返回 NULL。'
+
+[functions.rbtree_size]
+brief = '树里的节点总数；t 为 NULL 返回 0。'
+
+[functions.rbtree_at]
+brief = '按 cmp 的顺序取第 index 个节点（从 0 起）里那份键值对的地址；越界或 t 为 NULL 返回 NULL。'
+
+[functions.rbtree_clear]
+brief = '释放所有节点，root 置 NULL；ksize / vsize / cmp 保留，之后可以接着用。成功 0；t 为 NULL 返回 1。'
