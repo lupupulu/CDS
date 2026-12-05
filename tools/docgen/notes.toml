@@ -84,89 +84,119 @@ brief = '一个 INI 段。pairs 按 key 升序保存，ini_lookup_from_section �
 [types.ini_t]
 brief = '整个 INI 文档。sections 按段名升序保存；根层的段名为空字符串。'
 
+[types.confc_type_t]
+brief = 'TOML / YAML / JSON 共用的节点类型标签。所有具体节点结构体都以它作为第一个字段，所以 confc_type_t * 可以在整棵树里通用；toml_type_t / yaml_type_t / json_type_t 都是它的别名。'
+
+[types.confc_pair_t]
+brief = '表里的一条键值对。key 和 value 都归所在的 confc_table_t 所有。'
+
+[types.confc_string_t]
+brief = '字符串节点。str 由文档树拥有，不要单独 free。'
+
+[types.confc_integer_t]
+brief = '整数节点。'
+
+[types.confc_float_t]
+brief = '浮点节点。'
+
+[types.confc_boolean_t]
+brief = '布尔节点，v 为 0 或 1。'
+
+[types.confc_datetime_t]
+brief = '日期时间节点（只有 TOML 会产生）：time 是 Unix 时间戳（秒），offset 是相对 UTC 的偏移（秒，东为正）。'
+
+[types.confc_array_t]
+brief = '数组节点，items 的每个元素都是 confc_type_t *；CONFC_ARRAY_OF_TABLES 复用同一布局，元素类型为 CONFC_TABLE。'
+
+[types.confc_table_t]
+brief = '表节点。pairs 按 key 升序保存，查找用二分；重复键会覆盖旧值。'
+
+[types.confc_t]
+brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；空文档 root 为 NULL。TOML 的根本身就是表，所以 toml_t 直接是 confc_table_t。'
+
 [types.toml_type_t]
-brief = 'TOML 值的类型标签。所有具体值结构体都以它作为第一个字段，所以 toml_type_t * 可以在整棵树里通用。'
+brief = 'confc_type_t 的别名（TOML 值的类型标签）；TOML_STRING 等标签是 CONFC_* 的宏别名。'
 
 [types.toml_pair_t]
-brief = '表中的一条键值对。key 和 value 都归所在的 toml_table_t 所有。'
+brief = 'confc_pair_t 的别名。'
 
 [types.toml_string_t]
-brief = 'TOML 字符串值。str 由文档树拥有，不要单独 free。'
+brief = 'confc_string_t 的别名（TOML 字符串值）。str 由文档树拥有，不要单独 free。'
 
 [types.toml_integer_t]
-brief = 'TOML 整数值。'
+brief = 'confc_integer_t 的别名（TOML 整数值）。'
 
 [types.toml_float_t]
-brief = 'TOML 浮点值。'
+brief = 'confc_float_t 的别名（TOML 浮点值）。'
 
 [types.toml_boolean_t]
-brief = 'TOML 布尔值，v 为 0 或 1。'
+brief = 'confc_boolean_t 的别名（TOML 布尔值）。'
 
 [types.toml_datetime_t]
-brief = 'TOML 日期时间：time 是 Unix 时间戳（秒），offset 是相对 UTC 的偏移（秒，东为正）。'
+brief = 'confc_datetime_t 的别名（TOML 日期时间）。'
 
 [types.toml_array_t]
-brief = 'TOML 数组。items 的每个元素都是 toml_type_t *；TOML_ARRAY_OF_TABLES 复用同一布局，元素类型为 TOML_TABLE。'
+brief = 'confc_array_t 的别名（TOML 数组 / 数组表）。'
 
 [types.toml_table_t]
-brief = 'TOML 表。pairs 按 key 升序保存，供二分查找。'
+brief = 'confc_table_t 的别名（TOML 表）。pairs 按 key 升序保存，供二分查找。'
 
 [types.toml_t]
-brief = 'TOML 文档根，等同于 toml_table_t。'
+brief = 'TOML 文档根，就是 confc_table_t。'
 
 [types.yaml_type_t]
-brief = 'YAML 节点的类型标签，所有 YAML 节点都以它开头。'
+brief = 'confc_type_t 的别名（YAML 节点的类型标签）；YAML_NULL 等标签是 CONFC_* 的宏别名。'
 
 [types.yaml_pair_t]
-brief = 'YAML 映射里的一条键值对；键和值都归所在的映射所有。'
+brief = 'confc_pair_t 的别名。'
 
 [types.yaml_string_t]
-brief = 'YAML 字符串标量。str 由文档树拥有。'
+brief = 'confc_string_t 的别名（YAML 字符串标量）。'
 
 [types.yaml_integer_t]
-brief = 'YAML 整数标量。'
+brief = 'confc_integer_t 的别名（YAML 整数标量）。'
 
 [types.yaml_float_t]
-brief = 'YAML 浮点标量。'
+brief = 'confc_float_t 的别名（YAML 浮点标量）。'
 
 [types.yaml_boolean_t]
-brief = 'YAML 布尔标量，v 为 0 或 1。'
+brief = 'confc_boolean_t 的别名（YAML 布尔标量）。'
 
 [types.yaml_sequence_t]
-brief = 'YAML 序列，items 的每个元素都是 yaml_type_t *。'
+brief = 'confc_array_t 的别名（YAML 序列）。'
 
 [types.yaml_mapping_t]
-brief = 'YAML 映射。pairs 保持插入顺序，查找是线性扫描；重复键会覆盖旧值。'
+brief = 'confc_table_t 的别名（YAML 映射）。pairs 按 key 升序保存，查找用二分；重复键会覆盖旧值。'
 
 [types.yaml_t]
-brief = 'YAML 文档根。文档可以是映射、序列或标量，所以单独包一层；空文档 root 为 NULL。'
+brief = 'confc_t 的别名（YAML 文档根）。空文档 root 为 NULL。'
 
 [types.json_type_t]
-brief = 'JSON 值的类型标签。所有具体值结构体都以它作为第一个字段，所以 json_type_t * 可以在整棵树里通用。'
+brief = 'confc_type_t 的别名（JSON 值的类型标签）；JSON_NULL 等标签是 CONFC_* 的宏别名。'
 
 [types.json_pair_t]
-brief = 'JSON 对象里的一条键值对；键和值都归所在的对象所有。'
+brief = 'confc_pair_t 的别名。'
 
 [types.json_string_t]
-brief = 'JSON 字符串值。str 由文档树拥有，不要单独 free。'
+brief = 'confc_string_t 的别名（JSON 字符串值）。'
 
 [types.json_integer_t]
-brief = 'JSON 整数值。没有小数部分和指数、且放得进 long 的数字记成整数。'
+brief = 'confc_integer_t 的别名（JSON 整数值）。没有小数部分和指数、且放得进 long 的数字记成整数。'
 
 [types.json_float_t]
-brief = 'JSON 浮点值。带小数部分或指数的数字，以及放不进 long 的整数记成浮点。'
+brief = 'confc_float_t 的别名（JSON 浮点值）。带小数部分或指数的数字，以及放不进 long 的整数记成浮点。'
 
 [types.json_boolean_t]
-brief = 'JSON 布尔值，v 为 0 或 1。'
+brief = 'confc_boolean_t 的别名（JSON 布尔值）。'
 
 [types.json_array_t]
-brief = 'JSON 数组，items 的每个元素都是 json_type_t *。'
+brief = 'confc_array_t 的别名（JSON 数组）。'
 
 [types.json_object_t]
-brief = 'JSON 对象。pairs 保持插入顺序，查找是线性扫描；重复键会覆盖旧值。'
+brief = 'confc_table_t 的别名（JSON 对象）。pairs 按 key 升序保存，查找用二分；重复键会覆盖旧值。'
 
 [types.json_t]
-brief = 'JSON 文档根。文档可以是对象、数组或标量，所以单独包一层；解析失败时 root 为 NULL。'
+brief = 'confc_t 的别名（JSON 文档根）。解析失败时 root 为 NULL。'
 
 [types.confc_cache_t]
 brief = '四种查找缓存的共同结构：一棵红黑树（键是完整键名的拷贝，值是查到的指针和它最后一次被查的逻辑时钟），加上逻辑时钟 clock、条目数上限 capacity 和淘汰期限 max_age。'
@@ -214,6 +244,72 @@ brief = '传给 input_set_mode，关闭回显。'
 
 [macros.IN_NO_HANDLE_CHAR]
 brief = '传给 input_set_mode，跳过按键分发，把读到的字节原样插入。'
+
+[macros.TOML_STRING]
+brief = 'TOML 的类型标签，CONFC_STRING 的别名。'
+
+[macros.TOML_INTEGER]
+brief = 'TOML 的类型标签，CONFC_INTEGER 的别名。'
+
+[macros.TOML_FLOAT]
+brief = 'TOML 的类型标签，CONFC_FLOAT 的别名。'
+
+[macros.TOML_BOOLEAN]
+brief = 'TOML 的类型标签，CONFC_BOOLEAN 的别名。'
+
+[macros.TOML_DATETIME]
+brief = 'TOML 的类型标签，CONFC_DATETIME 的别名。'
+
+[macros.TOML_ARRAY]
+brief = 'TOML 的类型标签，CONFC_ARRAY 的别名。'
+
+[macros.TOML_TABLE]
+brief = 'TOML 的类型标签，CONFC_TABLE 的别名。'
+
+[macros.TOML_ARRAY_OF_TABLES]
+brief = 'TOML 的类型标签，CONFC_ARRAY_OF_TABLES 的别名。'
+
+[macros.YAML_NULL]
+brief = 'YAML 的类型标签，CONFC_NULL 的别名。'
+
+[macros.YAML_STRING]
+brief = 'YAML 的类型标签，CONFC_STRING 的别名。'
+
+[macros.YAML_INTEGER]
+brief = 'YAML 的类型标签，CONFC_INTEGER 的别名。'
+
+[macros.YAML_FLOAT]
+brief = 'YAML 的类型标签，CONFC_FLOAT 的别名。'
+
+[macros.YAML_BOOLEAN]
+brief = 'YAML 的类型标签，CONFC_BOOLEAN 的别名。'
+
+[macros.YAML_SEQUENCE]
+brief = 'YAML 的类型标签，CONFC_ARRAY 的别名。'
+
+[macros.YAML_MAPPING]
+brief = 'YAML 的类型标签，CONFC_TABLE 的别名。'
+
+[macros.JSON_NULL]
+brief = 'JSON 的类型标签，CONFC_NULL 的别名。'
+
+[macros.JSON_STRING]
+brief = 'JSON 的类型标签，CONFC_STRING 的别名。'
+
+[macros.JSON_INTEGER]
+brief = 'JSON 的类型标签，CONFC_INTEGER 的别名。'
+
+[macros.JSON_FLOAT]
+brief = 'JSON 的类型标签，CONFC_FLOAT 的别名。'
+
+[macros.JSON_BOOLEAN]
+brief = 'JSON 的类型标签，CONFC_BOOLEAN 的别名。'
+
+[macros.JSON_ARRAY]
+brief = 'JSON 的类型标签，CONFC_ARRAY 的别名。'
+
+[macros.JSON_OBJECT]
+brief = 'JSON 的类型标签，CONFC_TABLE 的别名。'
 
 [macros.rbtree_key_t]
 brief = '声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，typedef rbtree_key_t(int,char *) kv_t; 是一个类型。key 必须排在前面。'
@@ -318,7 +414,7 @@ brief = '从以 NUL 结尾的内存文本解析第一个 YAML 文档。'
 brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
 
 [functions.yaml_add_pair]
-brief = '向 mapping 追加键值对（保持插入顺序）：key 拷贝，value 所有权转给 mapping；重复键覆盖旧值。value 为 NULL 时补一个 YAML_NULL 节点。失败时也会释放 value。'
+brief = '把键值对按 key 升序插进 mapping（不再保持插入顺序）：key 拷贝，value 所有权转给 mapping；重复键覆盖旧值。value 为 NULL 时补一个 YAML_NULL 节点。失败时也会释放 value。'
 
 [functions.yaml_lookup_mapping]
 brief = '在 mapping 里找名字为 name 的子映射；不是映射返回 NULL。'
@@ -350,7 +446,7 @@ brief = '从以 NUL 结尾的内存文本解析 JSON。严格按 RFC 8259：注�
 brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
 
 [functions.json_add_pair]
-brief = '向 object 追加键值对（保持插入顺序）：key 拷贝，value 所有权转给 object；重复键覆盖旧值。value 为 NULL 时补一个 JSON_NULL 节点。失败时也会释放 value。'
+brief = '把键值对按 key 升序插进 object（不再保持插入顺序）：key 拷贝，value 所有权转给 object；重复键覆盖旧值。value 为 NULL 时补一个 JSON_NULL 节点。失败时也会释放 value。'
 
 [functions.json_lookup_object]
 brief = '在 object 里找名字为 name 的子对象；不是对象返回 NULL。键名带 "." 时用它代替 json_find。'
@@ -407,6 +503,32 @@ brief = '删掉超过期限没被查过的条目，返回删掉的条数；没�
 
 [functions.json_cache_trim]
 brief = '删掉超过期限没被查过的条目，返回删掉的条数；没设期限或 cache 为 NULL 时返回 0。'
+
+# ---------- TOML / YAML / JSON 共用的树 ----------
+
+[functions.confc_take_string]
+brief = '类型为 CONFC_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
+
+[functions.confc_take_integer]
+brief = '类型为 CONFC_INTEGER 时返回数值；否则返回 0。'
+
+[functions.confc_take_float]
+brief = '类型为 CONFC_FLOAT 时返回数值；否则返回 0.0。'
+
+[functions.confc_take_boolean]
+brief = '类型为 CONFC_BOOLEAN 时返回 0 / 1；否则返回 -1。'
+
+[functions.confc_is_null]
+brief = 'tp 为 NULL 或 CONFC_NULL 时返回 1（缺键和空值都算空）。'
+
+[functions.confc_find]
+brief = '按完整键名查找，key 形如 "a.b"、"items.0.name"；root 是文档根节点（toml_t *，或 yaml_t / json_t 的 root）。当前节点是表时按名字取键，是数组时这一级必须是十进制下标；空段或标量下面没有子键时返回 NULL。'
+
+[functions.confc_lookup_table]
+brief = '在 table 里按名字找子表（CONFC_TABLE 或 CONFC_ARRAY_OF_TABLES）；不是表返回 NULL。'
+
+[functions.confc_add_pair]
+brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权转给 table；重复键覆盖旧值。value 为 NULL 时补一个 CONFC_NULL 节点。失败时也会释放 value。'
 
 # ---------- darray ----------
 
