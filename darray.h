@@ -1,12 +1,7 @@
 #ifndef DARRAY_H
 #define DARRAY_H
 
-#if !(defined (__GNUG__)&&defined(size_t))
-typedef __SIZE_TYPE__ size_t;
-#ifdef __BEOS__
-typedef long ssize_t;
-#endif
-#endif
+#include <stddef.h>
 
 #define darray_t(Tp) \
 struct{\

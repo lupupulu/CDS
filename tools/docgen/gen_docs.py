@@ -33,8 +33,9 @@ PAGES = [
         "groups": [
             ("util", "通用工具", ("confc_",)),
             ("ini", "INI", ("ini_",)),
-            ("toml", "TOML", ("toml_",)),
-            ("yaml", "YAML", ("yaml_",)),
+            ("toml", "TOML", ("toml_", "TOML_")),
+            ("yaml", "YAML", ("yaml_", "YAML_")),
+            ("json", "JSON", ("json_", "JSON_")),
         ],
     },
     {
@@ -51,6 +52,11 @@ PAGES = [
         "key": "bitmap",
         "file": "bitmap.h",
         "groups": [("api", "", ("bm_",))],
+    },
+    {
+        "key": "rbtree",
+        "file": "rbtree.h",
+        "groups": [("api", "", ("rbtree_",))],
     },
 ]
 
@@ -1048,6 +1054,9 @@ QUICKSTART = """\
 /* 只在一个 .c 文件里定义实现 */
 #define DARRAY_IMPLEMENTATION
 #include "darray.h"
+
+#define RBTREE_IMPLEMENTATION
+#include "rbtree.h"
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"

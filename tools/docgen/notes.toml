@@ -7,7 +7,7 @@ title = 'CDS 参考手册'
 chm_title = 'CDS Reference'
 lead = '一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。'
 tips = [
-    '四个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
+    '五个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
     '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
     '与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。',
 ]
@@ -528,7 +528,13 @@ brief = '按完整键名查找，key 形如 "a.b"、"items.0.name"；root 是文
 brief = '在 table 里按名字找子表（CONFC_TABLE 或 CONFC_ARRAY_OF_TABLES）；不是表返回 NULL。'
 
 [functions.confc_add_pair]
-brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权转给 table；重复键覆盖旧值。value 为 NULL 时补一个 CONFC_NULL 节点。失败时也会释放 value。'
+brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权总是转给 table（失败时也会释放）；重复键覆盖旧值，value 为 NULL 时补一个 CONFC_NULL 节点。成功返回 0，参数非法或分配失败返回 1。'
+
+[functions.confc_unload]
+brief = '递归释放整棵树并把 root 置 NULL；可以重复调用，doc 为 NULL 时什么都不做。'
+
+[functions.confc_from_ini]
+brief = '把 INI 文档转成共用的树：每个段是一个子表（名字为空的根层除外，它的键直接放进根表），值一律是字符串（INI 没有类型，不做推断）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；file 为 NULL 或分配失败时 root 为 NULL。'
 
 # ---------- darray ----------
 

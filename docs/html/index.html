@@ -4,28 +4,32 @@
 <title>CDS Reference</title>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="bitmap.html">bitmap.h</a></span></div></div>
+<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="bitmap.html">bitmap.h</a><a href="rbtree.html">rbtree.h</a></span></div></div>
 <div class="wrap">
 <div class="pagehead">
 <h1>CDS 参考手册</h1>
 <p class="lead">一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。</p>
 <ul class="tips">
-<li>四个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
+<li>五个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
 <li>一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。</li>
 <li>与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。</li>
 </ul>
 </div>
 <div class="intro"><h2>模块</h2>
 <table class="page-list"><tr><th>头文件</th><th>内容</th><th>规模</th></tr>
-<tr><td class="name-cell"><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML 配置解析</td><td>22 个类型 · 50 个函数</td></tr>
+<tr><td class="name-cell"><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON 配置解析</td><td>41 个类型 · 71 个函数 · 22 个宏</td></tr>
 <tr><td class="name-cell"><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>11 个函数 · 1 个宏</td></tr>
 <tr><td class="name-cell"><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 20 个函数 · 2 个宏</td></tr>
 <tr><td class="name-cell"><a href="bitmap.html">bitmap.h</a></td><td>位图</td><td>1 个类型 · 7 个函数</td></tr>
+<tr><td class="name-cell"><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
 </table></div>
 <div class="intro"><h2>快速开始</h2>
 <pre class="code">/* 只在一个 .c 文件里定义实现 */
 #define DARRAY_IMPLEMENTATION
 #include "darray.h"
+
+#define RBTREE_IMPLEMENTATION
+#include "rbtree.h"
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"

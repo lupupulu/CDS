@@ -1,12 +1,7 @@
 #ifndef RBTREE_H
 #define RBTREE_H
 
-#if !(defined (__GNUG__)&&defined(size_t))
-typedef __SIZE_TYPE__ size_t;
-#ifdef __BEOS__
-typedef long ssize_t;
-#endif
-#endif
+#include <stddef.h>
 
 /* 声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，
    typedef rbtree_key_t(int,char *) kv_t; 是一个类型。

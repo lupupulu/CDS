@@ -1,0 +1,46 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>rbtree.h - red-black tree</title>
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="bitmap.html">bitmap.h</a><a href="rbtree.html" class="current">rbtree.h</a></span></div></div>
+<div class="wrap">
+<div class="pagehead">
+<h1>rbtree.h</h1>
+<p class="subtitle">红黑树</p>
+<p class="lead">按键排序的键值对容器：节点里存的是键值的拷贝，查找、插入、删除都是 O(log n)；每个节点记着子树里的节点数，所以也能按名次取节点。</p>
+<ul class="tips">
+<li>先 <code>rbtree_init</code>（传入 key / value 的字节数和比较函数），结束用 <code>rbtree_clear</code> 释放所有节点。</li>
+<li>键值结构用 <code>rbtree_key_t(K,V)</code> 声明，key 必须排在前面；传给 insert / find / erase 的都是它的地址。</li>
+<li>比较函数约定：a 排在 b 前面返回负数，相等返回 0，排在后面返回正数（和 strcmp、qsort 一致）。</li>
+<li><code>rbtree_insert</code>：0 新增，1 键已存在并覆盖了 value，127 参数非法或分配失败。</li>
+<li>键值负载按 <code>size_t</code> 对齐（64 位下 8 字节），对齐要求更高的类型不要直接当键值。</li>
+<li><code>RBTREE_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。</li>
+</ul>
+</div>
+<div class="toc"><strong>本页</strong>
+<a href="#types">类型 <span class="count">3</span></a>
+<a href="#functions">函数 <span class="count">7</span></a>
+<a href="#macros">宏 <span class="count">1</span></a>
+</div>
+<h2 id="types">类型 <span class="count">3</span></h2>
+<div class="card" id="type-rbtree_cmp_func"><div class="card-head"><code class="name">rbtree_cmp_func</code><span class="kind">类型别名</span></div><div class="brief"><p>键的比较函数：a 排在 b 前面返回负数，相等返回 0，排在后面返回正数（和 strcmp、qsort 一致）。</p></div><pre class="decl">typedef int (*rbtree_cmp_func)(void *, void *);</pre></div>
+<div class="card" id="type-rbtree_node_t"><div class="card-head"><code class="name">rbtree_node_t</code><span class="kind">结构体</span></div><div class="brief"><p>红黑树节点。children[0] 是左孩子、children[1] 是右孩子，size 是子树里的节点数（含自己），color 为 0 黑 1 红；尾部柔性数组 key 里依次放着 key 和 value 的字节。</p></div><table class="fields"><tr><th>字段</th><th>类型</th><th>说明</th></tr><tr><td class="fname"><code>parent</code></td><td class="ftype"><code>struct rbtree_node_t *</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>children</code></td><td class="ftype"><code>struct rbtree_node_t *</code></td><td>0 是左孩子，1 是右孩子</td></tr><tr><td class="fname"><code>color <span class="bitfield">: 1</span></code></td><td class="ftype"><code>unsigned</code></td><td>0 黑，1 红</td></tr><tr><td class="fname"><code>size</code></td><td class="ftype"><code>size_t</code></td><td>子树里的节点数，含自己</td></tr><tr><td class="fname"><code>key</code></td><td class="ftype"><code>char</code></td><td>key 的字节，后面紧跟 value 的字节</td></tr></table></div>
+<div class="card" id="type-rbtree_t"><div class="card-head"><code class="name">rbtree_t</code><span class="kind">结构体</span></div><div class="brief"><p>一棵红黑树。root 是根节点（空树为 NULL），ksize / vsize 是键和值各占的字节数，cmp 是键的比较函数。</p></div><table class="fields"><tr><th>字段</th><th>类型</th><th>说明</th></tr><tr><td class="fname"><code>root</code></td><td class="ftype"><code>rbtree_node_t *</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>ksize</code></td><td class="ftype"><code>size_t</code></td><td>key、value 各占的字节数</td></tr><tr><td class="fname"><code>vsize</code></td><td class="ftype"><code>size_t</code></td><td>key、value 各占的字节数</td></tr><tr><td class="fname"><code>cmp</code></td><td class="ftype"><code>rbtree_cmp_func</code></td><td><span class="muted">—</span></td></tr></table></div>
+<h2 id="functions">函数 <span class="count">7</span></h2>
+<div class="fn" id="fn-rbtree_init"><div class="fn-head"><a class="anchor" href="#fn-rbtree_init">#</a><code class="name">rbtree_init</code></div><pre class="sig">int rbtree_init(rbtree_t *t, size_t ksize, size_t vsize, rbtree_cmp_func cmp);</pre><div class="brief"><p>把树清空，并记下 key / value 的字节数和比较函数。成功 0；t 或 cmp 为 NULL 返回 1（cmp 为 NULL 时树仍会被清空、cmp 置 NULL，之后的 insert / erase / find 都按失败处理）。</p></div></div>
+<div class="fn" id="fn-rbtree_insert"><div class="fn-head"><a class="anchor" href="#fn-rbtree_insert">#</a><code class="name">rbtree_insert</code></div><pre class="sig">int rbtree_insert(rbtree_t *t, void *key);</pre><div class="brief"><p>插入一个键值对，节点里存的是拷贝。新增返回 0；键已存在时只覆盖 value，返回 1；参数非法或分配失败返回 127。</p></div></div>
+<div class="fn" id="fn-rbtree_erase"><div class="fn-head"><a class="anchor" href="#fn-rbtree_erase">#</a><code class="name">rbtree_erase</code></div><pre class="sig">int rbtree_erase(rbtree_t *t, void *key);</pre><div class="brief"><p>删除键等于 key 的节点并修复红黑性质。成功 0；键不存在或参数为 NULL 返回 1。</p></div></div>
+<div class="fn" id="fn-rbtree_find"><div class="fn-head"><a class="anchor" href="#fn-rbtree_find">#</a><code class="name">rbtree_find</code></div><pre class="sig">void *rbtree_find(rbtree_t *t, void *key);</pre><div class="brief"><p>返回节点里那份键值对的地址（key 在前、value 在后，归树所有，不要 free）；找不到或参数为 NULL 返回 NULL。</p></div></div>
+<div class="fn" id="fn-rbtree_size"><div class="fn-head"><a class="anchor" href="#fn-rbtree_size">#</a><code class="name">rbtree_size</code></div><pre class="sig">size_t rbtree_size(rbtree_t *t);</pre><div class="brief"><p>树里的节点总数；t 为 NULL 返回 0。</p></div></div>
+<div class="fn" id="fn-rbtree_at"><div class="fn-head"><a class="anchor" href="#fn-rbtree_at">#</a><code class="name">rbtree_at</code></div><pre class="sig">void *rbtree_at(rbtree_t *t, size_t index);</pre><div class="brief"><p>按 cmp 的顺序取第 index 个节点（从 0 起）里那份键值对的地址；越界或 t 为 NULL 返回 NULL。</p></div></div>
+<div class="fn" id="fn-rbtree_clear"><div class="fn-head"><a class="anchor" href="#fn-rbtree_clear">#</a><code class="name">rbtree_clear</code></div><pre class="sig">int rbtree_clear(rbtree_t *t);</pre><div class="brief"><p>释放所有节点，root 置 NULL；ksize / vsize / cmp 保留，之后可以接着用。成功 0；t 为 NULL 返回 1。</p></div></div>
+<h2 id="macros">宏 <span class="count">1</span></h2>
+<div class="card" id="macro-rbtree_key_t"><div class="card-head"><code class="name">rbtree_key_t</code><span class="kind">宏</span></div><pre class="decl">#define rbtree_key_t(k, v) \
+    struct{ \
+        k key; \
+        v value; \
+    }</pre><div class="brief"><p>声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，typedef rbtree_key_t(int,char *) kv_t; 是一个类型。key 必须排在前面。</p></div></div>
+<div class="footer">由 tools/docgen/gen_docs.py 从 rbtree.h 生成</div>
+</div></body></html>

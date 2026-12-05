@@ -306,12 +306,14 @@ int confc_is_null(confc_type_t *tp);
  */
 confc_type_t *confc_find(confc_type_t *root,const char *key);
 
-/* 取 table 下名字为 name 的子表（TOML 的数组表也算）；不是表返回 NULL */
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name);
+int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value);
+void confc_unload(confc_t *doc);
 
-/* key 会被拷贝；value 的所有权交给 table（重复键覆盖旧值，失败也会释放 value）；
-   value 为 NULL 时补一个 null 节点 */
-void confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value);
+/* 把 INI 文档转成共用的树：每个段是一个子表，根层的键直接放在根表里，值一律是字符串
+   （INI 没有类型）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；
+   file 为 NULL 或分配失败时 root 为 NULL */
+confc_t confc_from_ini(const ini_t *file);
 
 /* ---- TOML ---- */
 
@@ -784,26 +786,25 @@ confc_type_t *confc_lookup_table(confc_table_t *table,const char *name){
     return NULL;
 }
 
-/* key 会被拷贝；value 的所有权交给 table（重复键覆盖旧值，失败也会释放 value）。
-   value 为 NULL 时补一个 null 节点。pairs 始终按 key 升序保存，查找才能二分 */
-void confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value){
+/* key 会被拷贝；value 的所有权总是交给本函数（重复键覆盖旧值，失败时也会释放）。
+   value 为 NULL 时补一个 null 节点。成功返回 0；参数非法或分配失败返回 1。
+   pairs 始终按 key 升序保存，查找才能二分 */
+int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value){
     if(table==NULL||key==NULL){
         confc_log_err("confc_add_pair: table or key is NULL\n");
         confc_free_value(value);
-        return;
+        return 1;
     }
-
-    char *copy;
-    CONFC_MALLOC(copy,strlen(key)+1,confc_free_value(value); return);
-    strcpy(copy,key);
-
     if(value==NULL){
         value=confc_new_node(sizeof(confc_type_t),CONFC_NULL);
         if(value==NULL){
-            free(copy);
-            return;
+            return 1;
         }
     }
+
+    char *copy;
+    CONFC_MALLOC(copy,strlen(key)+1,confc_free_value(value); return 1);
+    strcpy(copy,key);
 
     /* 二分找插入位置：第一个不小于 key 的下标 */
     size_t l=0;
@@ -823,16 +824,81 @@ void confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value){
         }
         table->pairs[l].value=value;
         free(copy);
-        return;
+        return 0;
     }
 
     confc_pair_t *pairs;
-    CONFC_REALLOC(pairs,table->pairs,((table->size+1)*sizeof(confc_pair_t)),free(copy); confc_free_value(value); return);
+    CONFC_REALLOC(pairs,table->pairs,((table->size+1)*sizeof(confc_pair_t)),free(copy); confc_free_value(value); return 1);
     memmove(&pairs[l+1],&pairs[l],(table->size-l)*sizeof(confc_pair_t));
     pairs[l].key=copy;
     pairs[l].value=value;
     table->pairs=pairs;
     table->size++;
+    return 0;
+}
+
+void confc_unload(confc_t *doc){
+    if(doc==NULL){
+        return;
+    }
+    confc_free_value(doc->root);
+    doc->root=NULL;
+}
+
+/* 把 INI 文档转成共用的树：每个段是一个子表，根层的键直接放在根表里，值一律是字符串
+   （INI 没有类型）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；
+   file 为 NULL 或分配失败时 root 为 NULL */
+confc_t confc_from_ini(const ini_t *file){
+    confc_t ret={NULL};
+    if(file==NULL){
+        return ret;
+    }
+
+    confc_type_t *root=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+    if(root==NULL){
+        return ret;
+    }
+
+    for(size_t s=0;s<file->section_size;s++){
+        const ini_section_t *section=&file->sections[s];
+        const char *name=section->name!=NULL?section->name:"";
+
+        confc_type_t *table=root;
+        if(name[0]!='\0'){
+            /* 根层（名字为空）的键直接放进根表，其它段各建一个子表 */
+            table=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+            if(table==NULL||confc_add_pair((confc_table_t *)root,name,table)!=0){
+                /* 失败时 table 已经由 add_pair 释放 */
+                confc_free_value(root);
+                return ret;
+            }
+        }
+
+        for(size_t p=0;p<section->pair_size;p++){
+            /* 手工搭出来的 ini_t 里键 / 值可能是 NULL，按空串处理 */
+            const char *key=section->pairs[p].key!=NULL?section->pairs[p].key:"";
+            const char *str=section->pairs[p].value!=NULL?section->pairs[p].value:"";
+
+            confc_type_t *value=confc_new_node(sizeof(confc_string_t),CONFC_STRING);
+            if(value==NULL){
+                confc_free_value(root);
+                return ret;
+            }
+            char *copy;
+            CONFC_MALLOC(copy,strlen(str)+1,confc_free_value(value); confc_free_value(root); return ret);
+            strcpy(copy,str);
+            ((confc_string_t *)value)->str=copy;
+
+            if(confc_add_pair((confc_table_t *)table,key,value)!=0){
+                /* 失败时 value 已经由 add_pair 释放 */
+                confc_free_value(root);
+                return ret;
+            }
+        }
+    }
+
+    ret.root=root;
+    return ret;
 }
 
 /* toml_ / yaml_ / json_ 的同名函数保留成薄包装：类型已经是同一套，转调统一实现即可 */
@@ -915,11 +981,7 @@ void yaml_add_pair(yaml_mapping_t *mapping,const char *key,yaml_type_t *value){
 }
 
 void yaml_unload(yaml_t *file){
-    if(file==NULL){
-        return;
-    }
-    confc_free_value(file->root);
-    file->root=NULL;
+    confc_unload(file);
 }
 
 char *json_take_string(json_type_t *tp){
@@ -955,11 +1017,7 @@ void json_add_pair(json_object_t *object,const char *key,json_type_t *value){
 }
 
 void json_unload(json_t *file){
-    if(file==NULL){
-        return;
-    }
-    confc_free_value(file->root);
-    file->root=NULL;
+    confc_unload(file);
 }
 
 static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i);
@@ -4994,7 +5052,10 @@ static confc_type_t *json_parse_object(const char *file,size_t *i,int depth){
             free(key);
             break;
         }
-        confc_add_pair(object,key,member);
+        if(confc_add_pair(object,key,member)!=0){
+            free(key);
+            break;
+        }
         free(key);
 
         json_skip_space(file,&i);
