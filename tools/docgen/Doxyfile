@@ -2,7 +2,7 @@
 # 必须在仓库根目录运行 doxygen（Makefile 已保证）。
 PROJECT_NAME           = CDS
 OUTPUT_DIRECTORY       = build/docgen
-INPUT                  = confc.h darray.h input.h bitmap.h rbtree.h
+INPUT                  = confc.h darray.h input.h rbtree.h
 FILE_PATTERNS          = *.h
 RECURSIVE              = NO
 

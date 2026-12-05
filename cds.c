@@ -9,6 +9,3 @@
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"
-
-#define BITMAP_IMPLEMENTATION
-#include "bitmap.h"

@@ -4,7 +4,7 @@
 <title>CDS Reference</title>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="bitmap.html">bitmap.h</a><a href="rbtree.html">rbtree.h</a></span></div></div>
+<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="rbtree.html">rbtree.h</a></span></div></div>
 <div class="wrap">
 <div class="pagehead">
 <h1>CDS 参考手册</h1>
@@ -17,10 +17,9 @@
 </div>
 <div class="intro"><h2>模块</h2>
 <table class="page-list"><tr><th>头文件</th><th>内容</th><th>规模</th></tr>
-<tr><td class="name-cell"><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON 配置解析</td><td>41 个类型 · 71 个函数 · 22 个宏</td></tr>
+<tr><td class="name-cell"><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON 配置解析</td><td>41 个类型 · 53 个函数 · 23 个宏</td></tr>
 <tr><td class="name-cell"><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>11 个函数 · 1 个宏</td></tr>
 <tr><td class="name-cell"><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 20 个函数 · 2 个宏</td></tr>
-<tr><td class="name-cell"><a href="bitmap.html">bitmap.h</a></td><td>位图</td><td>1 个类型 · 7 个函数</td></tr>
 <tr><td class="name-cell"><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
 </table></div>
 <div class="intro"><h2>快速开始</h2>
@@ -36,9 +35,6 @@
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"
-
-#define BITMAP_IMPLEMENTATION
-#include "bitmap.h"
 </pre>
 <p>其它源文件只需要 <code>#include</code> 对应的头文件；实现宏只能在一个 .c 文件里定义。</p>
 </div>

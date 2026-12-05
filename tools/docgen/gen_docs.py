@@ -3,7 +3,7 @@
 
 用法：
     gen_docs.py --xml build/docgen/xml --out docs --notes tools/docgen/notes.toml \
-        confc.h darray.h input.h bitmap.h
+        confc.h darray.h input.h rbtree.h
 
 输出：
     <out>/html/index.html        概览
@@ -47,11 +47,6 @@ PAGES = [
         "key": "input",
         "file": "input.h",
         "groups": [("api", "", ("input",))],
-    },
-    {
-        "key": "bitmap",
-        "file": "bitmap.h",
-        "groups": [("api", "", ("bm_",))],
     },
     {
         "key": "rbtree",
@@ -1063,9 +1058,6 @@ QUICKSTART = """\
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"
-
-#define BITMAP_IMPLEMENTATION
-#include "bitmap.h"
 """
 
 

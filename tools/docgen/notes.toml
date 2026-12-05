@@ -16,12 +16,15 @@ tips = [
 title = 'confc.h'
 chm_label = 'confc.h - INI / TOML / YAML / JSON'
 subtitle = 'INI / TOML / YAML / JSON 配置解析'
-lead = '配置文件的加载、查找与写出：INI 支持读写，TOML / YAML / JSON 支持解析与键名查找；另外提供路径查找、转义解析和字符串到数字/日期的转换。'
+lead = '配置文件的加载、查找与写出：INI 支持读写，TOML / YAML / JSON 共用一棵树，支持解析、键名查找和写出；另外提供路径查找、转义解析和字符串到数字/日期的转换。'
 tips = [
     '<code>CONFC_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
     '不包含 <code>darray.h</code> 时，confc.h 自带一份最小的动态数组实现；同用时仍要定义 <code>DARRAY_IMPLEMENTATION</code>。',
     '公开声明只依赖标准头；POSIX 头（<code>unistd.h</code>、<code>fcntl.h</code> 等）只出现在实现段。',
     '打开 <code>CONFC_DEBUG_OUTPUT</code> 可以把分配失败等错误日志打到 stderr。',
+    'TOML / YAML / JSON 只保留类型别名（<code>toml_type_t</code>、<code>TOML_STRING</code> 等）；查找、存取、加键、卸载都用 <code>confc_*</code>；<code>toml_t</code> / <code>yaml_t</code> / <code>json_t</code> 都是 <code>confc_t</code> 的别名，根一律放在 <code>root</code> 里。',
+    '写出时目标格式表达不了的节点直接跳过并记日志：TOML 没有 null，YAML / JSON 没有日期时间，JSON 还写不了 inf / nan。',
+    '写出有两套等价名字：<code>confc_write_toml</code> / <code>confc_write_yaml</code> / <code>confc_write_json</code> / <code>confc_write_json_to_memory</code>，以及转调它们的 <code>toml_write</code> / <code>yaml_write</code> / <code>json_write</code> / <code>json_write_to_memory</code>。',
 ]
 
 [headers.darray]
@@ -46,17 +49,6 @@ tips = [
     '输入不是 tty 时，<code>input</code> 会自动转调 <code>input_basic</code> 按行直读。',
     '定义 <code>INPUT_READLINE_COMPAT</code> 可以得到 <code>readline</code> / <code>add_history</code> 兼容接口；这会占用这两个名字，不要和真正的 libreadline 同时链接。',
     '<code>INPUT_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
-]
-
-[headers.bitmap]
-title = 'bitmap.h'
-chm_label = 'bitmap.h - bitmap'
-subtitle = '位图'
-lead = '以 32 位 <code>unsigned</code> 为存储单元的位图，按位设置、读取和追加；容量按 32 位向上取整，扩容时新字自动清零。'
-tips = [
-    '先 <code>bm_init</code>，结束用 <code>bm_clear</code> 释放；<code>bm_fake_clear</code> 只把位数置 0，保留内存。',
-    '<code>bm_get</code> 越界返回 <code>-1</code>，正常返回 0 或 1；<code>bm_set</code> 越界直接忽略。',
-    '<code>BITMAP_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
 ]
 
 [headers.rbtree]
@@ -112,7 +104,7 @@ brief = '数组节点，items 的每个元素都是 confc_type_t *；CONFC_ARRAY
 brief = '表节点。pairs 按 key 升序保存，查找用二分；重复键会覆盖旧值。'
 
 [types.confc_t]
-brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；空文档 root 为 NULL。TOML 的根本身就是表，所以 toml_t 直接是 confc_table_t。'
+brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；空文档或解析失败时 root 为 NULL。toml_t / yaml_t / json_t 都是它的别名。'
 
 [types.toml_type_t]
 brief = 'confc_type_t 的别名（TOML 值的类型标签）；TOML_STRING 等标签是 CONFC_* 的宏别名。'
@@ -142,7 +134,7 @@ brief = 'confc_array_t 的别名（TOML 数组 / 数组表）。'
 brief = 'confc_table_t 的别名（TOML 表）。pairs 按 key 升序保存，供二分查找。'
 
 [types.toml_t]
-brief = 'TOML 文档根，就是 confc_table_t。'
+brief = 'confc_t 的别名（TOML 文档根）。根表放在 root 里，类型是 CONFC_TABLE；用完调 confc_unload。'
 
 [types.yaml_type_t]
 brief = 'confc_type_t 的别名（YAML 节点的类型标签）；YAML_NULL 等标签是 CONFC_* 的宏别名。'
@@ -205,13 +197,13 @@ brief = '四种查找缓存的共同结构：一棵红黑树（键是完整键�
 brief = 'INI 查找缓存，结构和 confc_cache_t 相同；树里存的是 ini_find 返回的指针。'
 
 [types.toml_cache_t]
-brief = 'TOML 查找缓存，结构和 confc_cache_t 相同；树里存的是 toml_find 返回的指针。'
+brief = 'TOML 查找缓存，结构和 confc_cache_t 相同；树里存的是 confc_find 返回的指针。'
 
 [types.yaml_cache_t]
-brief = 'YAML 查找缓存，结构和 confc_cache_t 相同；树里存的是 yaml_find 返回的指针。'
+brief = 'YAML 查找缓存，结构和 confc_cache_t 相同；树里存的是 confc_find 返回的指针。'
 
 [types.json_cache_t]
-brief = 'JSON 查找缓存，结构和 confc_cache_t 相同；树里存的是 json_find 返回的指针。'
+brief = 'JSON 查找缓存，结构和 confc_cache_t 相同；树里存的是 confc_find 返回的指针。'
 
 [types.input_key_func]
 brief = '按键回调。回调里可以直接调用 input_* 编辑函数修改触发它的那个缓冲区。'
@@ -221,9 +213,6 @@ brief = '一条按键绑定：key 是按键序列原文，func 是命中后的�
 
 [types.input_buffer_t]
 brief = '一次输入会话的缓冲区与状态。由 input_init 初始化、input_clear 释放。'
-
-[types.bitmap_t]
-brief = '位图对象。data 是按 32 位一组存放的位，size 是位数。'
 
 [types.rbtree_cmp_func]
 brief = '键的比较函数：a 排在 b 前面返回负数，相等返回 0，排在后面返回正数（和 strcmp、qsort 一致）。'
@@ -311,6 +300,9 @@ brief = 'JSON 的类型标签，CONFC_ARRAY 的别名。'
 [macros.JSON_OBJECT]
 brief = 'JSON 的类型标签，CONFC_TABLE 的别名。'
 
+[macros.CONFC_POSIX_IO]
+brief = 'POSIX 的 write() / ssize_t 是否可用：按 _WIN32 / __WIN32__ / WIN32 / __BEOS__ 推断，Windows 和 BeOS 上为 0，其余为 1。为 0 时 ini_write_fd 不参与编译；可以在包含头文件前自己定义它覆盖。'
+
 [macros.rbtree_key_t]
 brief = '声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，typedef rbtree_key_t(int,char *) kv_t; 是一个类型。key 必须排在前面。'
 
@@ -329,7 +321,7 @@ brief = '释放 ini_t 里的所有 name / key / value 和数组，并把字段�
 brief = '把文档按段名 / key 升序写回 FILE*。没有返回值；写失败只能通过 FILE 的错误状态发现。'
 
 [functions.ini_write_fd]
-brief = '同 ini_write，写到文件描述符；遇到写错误时直接返回。'
+brief = '同 ini_write，写到文件描述符；遇到写错误时直接返回。依赖 POSIX write() / ssize_t，CONFC_POSIX_IO 为 0 时（Windows、BeOS）声明和实现都不参与编译。'
 
 [functions.ini_write_to_memory]
 brief = '序列化成 malloc 出来的字符串，调用者负责 free；分配失败返回 NULL。'
@@ -360,99 +352,27 @@ brief = '在段内按键名二分查找值；找不到返回 NULL。'
 
 # ---------- TOML ----------
 
-[functions.toml_take_string]
-brief = '类型为 TOML_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
-
-[functions.toml_take_integer]
-brief = '类型为 TOML_INTEGER 时返回数值；否则返回 0。'
-
-[functions.toml_take_float]
-brief = '类型为 TOML_FLOAT 时返回数值；否则返回 0.0。'
-
-[functions.toml_take_boolean]
-brief = '类型为 TOML_BOOLEAN 时返回 0 / 1；否则返回 -1。'
-
 [functions.toml_load]
-brief = '读取并解析 TOML 文件，返回根表。文件打不开时返回空表（pairs=NULL，size=0）；用完调 toml_unload。'
+brief = '读取并解析 TOML 文件。文件打不开或分配失败时 root=NULL；空文档的 root 是一张空表。用完调 confc_unload。'
 
 [functions.toml_load_from_memory]
-brief = '从以 NUL 结尾的内存文本解析 TOML，返回根表。'
-
-[functions.toml_unload]
-brief = '递归释放整棵 TOML 树，并把根表清零；可以重复调用。'
-
-[functions.toml_add_pair]
-brief = '把 pair 插入 table：key 拷贝，value 所有权转给 table；重复 key 覆盖（旧值释放）。失败时也会释放 value。'
-
-[functions.toml_find]
-brief = '按完整键名查找，key 形如 "a.b"、"a.b.0.c"。当前节点是表时按名字取键，是数组时这一级必须是十进制下标；空段或标量下面没有子键时返回 NULL。'
-
-[functions.toml_lookup_table]
-brief = '在 table 里按名字找子表（TOML_TABLE 或 TOML_ARRAY_OF_TABLES）；不是表返回 NULL。'
+brief = '从以 NUL 结尾的内存文本解析 TOML。file 为 NULL 或分配失败时 root=NULL；空文档的 root 是一张空表。用完调 confc_unload。'
 
 # ---------- YAML ----------
 
-[functions.yaml_take_string]
-brief = '类型为 YAML_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
-
-[functions.yaml_take_integer]
-brief = '类型为 YAML_INTEGER 时返回数值；否则返回 0。'
-
-[functions.yaml_take_float]
-brief = '类型为 YAML_FLOAT 时返回数值；否则返回 0.0。'
-
-[functions.yaml_take_boolean]
-brief = '类型为 YAML_BOOLEAN 时返回 0 / 1；否则返回 -1。'
-
 [functions.yaml_load]
-brief = '读取并解析 YAML 文件的第一个文档。失败或空文档返回 root=NULL；用完调 yaml_unload。多文档只保留第一个。'
+brief = '读取并解析 YAML 文件的第一个文档。失败或空文档返回 root=NULL；用完调 confc_unload。多文档只保留第一个。'
 
 [functions.yaml_load_from_memory]
 brief = '从以 NUL 结尾的内存文本解析第一个 YAML 文档。'
 
-[functions.yaml_unload]
-brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
-
-[functions.yaml_add_pair]
-brief = '把键值对按 key 升序插进 mapping（不再保持插入顺序）：key 拷贝，value 所有权转给 mapping；重复键覆盖旧值。value 为 NULL 时补一个 YAML_NULL 节点。失败时也会释放 value。'
-
-[functions.yaml_lookup_mapping]
-brief = '在 mapping 里找名字为 name 的子映射；不是映射返回 NULL。'
-
-[functions.yaml_is_null]
-brief = 'tp 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空）。'
-
 # ---------- JSON ----------
 
-[functions.json_take_string]
-brief = '类型为 JSON_STRING 时返回内部字符串指针（归文档所有，不要 free）；否则返回 NULL。'
-
-[functions.json_take_integer]
-brief = '类型为 JSON_INTEGER 时返回数值；否则返回 0。'
-
-[functions.json_take_float]
-brief = '类型为 JSON_FLOAT 时返回数值；否则返回 0.0。'
-
-[functions.json_take_boolean]
-brief = '类型为 JSON_BOOLEAN 时返回 0 / 1；否则返回 -1。'
-
 [functions.json_load]
-brief = '读取并解析 JSON 文件。文件打不开或语法错误时返回 root=NULL；用完调 json_unload。'
+brief = '读取并解析 JSON 文件。文件打不开或语法错误时返回 root=NULL；用完调 confc_unload。'
 
 [functions.json_load_from_memory]
 brief = '从以 NUL 结尾的内存文本解析 JSON。严格按 RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法 UTF-8 都算语法错误，此时整棵树作废并返回 root=NULL；嵌套超过 256 层同样失败。'
-
-[functions.json_unload]
-brief = '递归释放整棵树，并把 root 置 NULL；可以重复调用。'
-
-[functions.json_add_pair]
-brief = '把键值对按 key 升序插进 object（不再保持插入顺序）：key 拷贝，value 所有权转给 object；重复键覆盖旧值。value 为 NULL 时补一个 JSON_NULL 节点。失败时也会释放 value。'
-
-[functions.json_lookup_object]
-brief = '在 object 里找名字为 name 的子对象；不是对象返回 NULL。键名带 "." 时用它代替 json_find。'
-
-[functions.json_is_null]
-brief = 'tp 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空）。'
 
 # ---------- 带缓存的查找（需要先包含 rbtree.h） ----------
 
@@ -469,7 +389,7 @@ brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之�
 brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 toml_find_with_cache；已经装过东西的缓存要先 free 再 init。'
 
 [functions.toml_find_with_cache]
-brief = '先查缓存，命中直接返回；没命中才调 toml_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 toml_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+brief = '先查缓存，命中直接返回；没命中才调 confc_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 confc_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
 
 [functions.toml_free_cache]
 brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
@@ -478,7 +398,7 @@ brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之�
 brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 yaml_find_with_cache；已经装过东西的缓存要先 free 再 init。'
 
 [functions.yaml_find_with_cache]
-brief = '先查缓存，命中直接返回；没命中才调 yaml_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 yaml_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+brief = '先查缓存，命中直接返回；没命中才调 confc_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 confc_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
 
 [functions.yaml_free_cache]
 brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
@@ -487,7 +407,7 @@ brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之�
 brief = '把缓存清空，并设置条目数上限 capacity 和淘汰期限 max_age（单位：查找次数，逻辑时钟每次查找加 1），0 表示不限制。必须先调用，之后才能用 json_find_with_cache；已经装过东西的缓存要先 free 再 init。'
 
 [functions.json_find_with_cache]
-brief = '先查缓存，命中直接返回；没命中才调 json_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 json_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
+brief = '先查缓存，命中直接返回；没命中才调 confc_find，找到后把键和值的指针存进缓存。cache 为 NULL 时退化成 confc_find；查过文档的键都会进缓存，没找到的记成空值；file 为 NULL 时不往缓存里记。'
 
 [functions.json_free_cache]
 brief = '释放缓存里所有条目（含键名的拷贝）并清空树；之后可以重新 init 再用。'
@@ -525,10 +445,34 @@ brief = 'tp 为 NULL 或 CONFC_NULL 时返回 1（缺键和空值都算空）。
 brief = '按完整键名查找，key 形如 "a.b"、"items.0.name"；root 是文档根节点（toml_t *，或 yaml_t / json_t 的 root）。当前节点是表时按名字取键，是数组时这一级必须是十进制下标；空段或标量下面没有子键时返回 NULL。'
 
 [functions.confc_lookup_table]
-brief = '在 table 里按名字找子表（CONFC_TABLE 或 CONFC_ARRAY_OF_TABLES）；不是表返回 NULL。'
+brief = '在 table 里按名字找子表（CONFC_TABLE 或 CONFC_ARRAY_OF_TABLES）；不是表返回 NULL。键名本身带 "." 时 confc_find 表达不了，用它直接取。'
 
 [functions.confc_add_pair]
 brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权总是转给 table（失败时也会释放）；重复键覆盖旧值，value 为 NULL 时补一个 CONFC_NULL 节点。成功返回 0，参数非法或分配失败返回 1。'
+[functions.confc_write_toml]
+brief = '把树写成 TOML。根必须是表，否则记日志并什么都不写。null 表达不了，跳过并记日志；日期时间、inf / nan 都写得出来。子表写成 [path] 表头、数组表写成 [[path]]，本层的标量键先于表头输出。'
+
+[functions.toml_write]
+brief = 'confc_write_toml 的格式前缀写法，直接转调它，行为完全相同。toml_t 就是 confc_t，可以直接传 &toml_doc。'
+
+[functions.confc_write_yaml]
+brief = '把树写成 YAML。根可以是表、序列或标量。字符串和键一律用双引号包起来，避免被当成数字 / 布尔 / null；日期时间这套表示里没有，跳过并记日志。'
+
+[functions.yaml_write]
+brief = 'confc_write_yaml 的格式前缀写法，直接转调它，行为完全相同。'
+
+[functions.confc_write_json]
+brief = '把树写成 JSON。根可以是对象、数组或标量。日期时间和 inf / nan 表达不了，跳过并记日志；控制字符按 \u00XX 转义。'
+
+[functions.confc_write_json_to_memory]
+brief = '把树写成 JSON 文本，返回 malloc 出来的字符串（调用者 free），内容与 confc_write_json 写到文件的完全一致。doc / root 为空、根类型写不出去或分配失败时返回 NULL。'
+
+[functions.json_write]
+brief = 'confc_write_json 的格式前缀写法，直接转调它，行为完全相同。'
+
+[functions.json_write_to_memory]
+brief = 'confc_write_json_to_memory 的格式前缀写法，直接转调它，行为完全相同。'
+
 
 [functions.confc_unload]
 brief = '递归释放整棵树并把 root 置 NULL；可以重复调用，doc 为 NULL 时什么都不做。'
@@ -632,29 +576,6 @@ brief = '切到下一条历史；走到末尾时恢复当前编辑行。'
 
 [functions.input_add_history]
 brief = '把一行复制后追加到历史末尾，并把历史游标移到末尾。'
-
-# ---------- bitmap ----------
-
-[functions.bm_init]
-brief = '初始化位图，分配 ceil(size/32) 个 unsigned 并清零；分配失败时保持空位图。'
-
-[functions.bm_resize]
-brief = '把位数调整为 size；跨字扩容时新增的存储字清零。分配失败时保持原样。'
-
-[functions.bm_clear]
-brief = '释放底层内存并把 data / size 清零。'
-
-[functions.bm_fake_clear]
-brief = '只把 size 置 0，保留底层内存。'
-
-[functions.bm_get]
-brief = '取第 i 位的值（0 / 1）；i 越界返回 -1。'
-
-[functions.bm_set]
-brief = '把第 i 位设为 v（0 清、非 0 置）；i 越界直接忽略。'
-
-[functions.bm_push]
-brief = '在末尾追加一位 v，必要时扩容并清零新的存储字。'
 
 # ---------- rbtree ----------
 

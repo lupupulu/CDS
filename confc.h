@@ -10,6 +10,17 @@ typedef long ssize_t;
 
 #include <stdio.h>
 
+/* write() / ssize_t 这套 POSIX 接口在 Windows、BeOS 上没有，用到它的 ini_write_fd
+   在这些平台不参与编译。公开段不能含 POSIX 头，所以只能按平台宏判断；
+   平台判断不准时可以自己先定义 CONFC_POSIX_IO 覆盖 */
+#ifndef CONFC_POSIX_IO
+#if defined(_WIN32)||defined(__WIN32__)||defined(WIN32)||defined(__BEOS__)
+#define CONFC_POSIX_IO 0
+#else
+#define CONFC_POSIX_IO 1
+#endif
+#endif
+
 /**
  * @brief 在以 ':' 分隔的 path 中查找可读的 target。
  *
@@ -191,7 +202,9 @@ ini_t ini_load_from_memory(const char *file);
 void ini_unload(ini_t *file);
 
 void ini_write(FILE *fp,ini_t *file);
+#if CONFC_POSIX_IO
 void ini_write_fd(int fd,ini_t *file);
+#endif
 char *ini_write_to_memory(ini_t *file);
 
 ini_section_t *ini_add_section(ini_t *file,ini_section_t *section);
@@ -286,7 +299,7 @@ typedef struct {
 }confc_table_t;
 
 /* 文档根可以是表、数组或标量，所以单独包一层；空文档 root 为 NULL。
-   TOML 的根本身就是表，所以 toml_t 直接是 confc_table_t */
+   toml_t / yaml_t / json_t 都是它的别名，三种格式的根一律放在 root 里 */
 typedef struct {
     confc_type_t *root;
 }confc_t;
@@ -300,7 +313,7 @@ int confc_is_null(confc_type_t *tp);
  * 当前节点是表时按名字取键；是数组时这一级必须是十进制下标。
  * 键名本身带 '.' 时这个函数表达不了，请用 confc_lookup_table。
  *
- * @param[in] root 文档根节点：toml_t *，或 yaml_t / json_t 的 root
+ * @param[in] root 文档根节点，即 toml_t / yaml_t / json_t 的 root
  * @param[in] key  完整键名，'.' 分隔
  * @return 对应的值；找不到返回 NULL
  */
@@ -315,10 +328,20 @@ void confc_unload(confc_t *doc);
    file 为 NULL 或分配失败时 root 为 NULL */
 confc_t confc_from_ini(const ini_t *file);
 
+/* 把共用的树写成 TOML / YAML / JSON。目标格式表达不了的节点直接跳过并记一条日志：
+   TOML 没有 null，YAML / JSON 没有日期时间，JSON 还写不了 inf / nan。
+   TOML 的文档根必须是表；fp / doc 为 NULL 或根为空时什么都不写 */
+void confc_write_toml(FILE *fp,confc_t *doc);
+void confc_write_yaml(FILE *fp,confc_t *doc);
+void confc_write_json(FILE *fp,confc_t *doc);
+/* 写成 malloc 出来的字符串，调用者 free；doc / root 为空、根类型写不出去或分配失败返回 NULL */
+char *confc_write_json_to_memory(confc_t *doc);
+
 /* ---- TOML ---- */
 
-/* toml_ 的类型名和标签保留为别名：类型是 typedef，标签用宏指回同一个枚举里的常量
-   （不再另开一个枚举，*v==TOML_STRING 才不会触发 -Wenum-compare） */
+/* toml_ 只保留类型别名：类型是 typedef，标签用宏指回同一个枚举里的常量
+   （不再另开一个枚举，*v==TOML_STRING 才不会触发 -Wenum-compare）。
+   查找、存取、加键一律用 confc_find / confc_take_* / confc_add_pair */
 typedef confc_type_t toml_type_t;
 typedef confc_pair_t toml_pair_t;
 typedef confc_string_t toml_string_t;
@@ -328,7 +351,7 @@ typedef confc_boolean_t toml_boolean_t;
 typedef confc_datetime_t toml_datetime_t;
 typedef confc_array_t toml_array_t;
 typedef confc_table_t toml_table_t;
-typedef toml_table_t toml_t;
+typedef confc_t toml_t;
 #define TOML_STRING CONFC_STRING
 #define TOML_INTEGER CONFC_INTEGER
 #define TOML_FLOAT CONFC_FLOAT
@@ -338,23 +361,13 @@ typedef toml_table_t toml_t;
 #define TOML_TABLE CONFC_TABLE
 #define TOML_ARRAY_OF_TABLES CONFC_ARRAY_OF_TABLES
 
-char *toml_take_string(toml_type_t *tp);
-long toml_take_integer(toml_type_t *tp);
-double toml_take_float(toml_type_t *tp);
-int toml_take_boolean(toml_type_t *tp);
-
 toml_t toml_load(const char *filename);
 toml_t toml_load_from_memory(const char *file);
-void toml_unload(toml_t *file);
-
-void toml_add_pair(toml_table_t *table,toml_pair_t *pair);
-
-toml_type_t *toml_find(toml_t *file,const char *key);
-toml_type_t *toml_lookup_table(toml_table_t *table,const char *name);
+void toml_write(FILE *fp,confc_t *doc);
 
 /* ---- YAML ---- */
 
-/* yaml_ 的类型名和标签保留为别名 */
+/* yaml_ 只保留类型别名；查找、存取、加键、卸载都用 confc_* */
 typedef confc_type_t yaml_type_t;
 typedef confc_pair_t yaml_pair_t;
 typedef confc_string_t yaml_string_t;
@@ -372,34 +385,9 @@ typedef confc_t yaml_t;
 #define YAML_SEQUENCE CONFC_ARRAY
 #define YAML_MAPPING CONFC_TABLE
 
-char *yaml_take_string(yaml_type_t *tp);
-long yaml_take_integer(yaml_type_t *tp);
-double yaml_take_float(yaml_type_t *tp);
-int yaml_take_boolean(yaml_type_t *tp);
-
 yaml_t yaml_load(const char *filename);
 yaml_t yaml_load_from_memory(const char *file);
-void yaml_unload(yaml_t *file);
-
-/* key 会被拷贝；value 的所有权交给 mapping（重复键覆盖旧值，失败也会释放 value） */
-void yaml_add_pair(yaml_mapping_t *mapping,const char *key,yaml_type_t *value);
-
-/**
- * @brief 按完整键名查找，key 形如 "a.b"、"items.0.name"。
- *
- * 当前节点是映射时按名字取键；是序列时这一级必须是十进制下标。
- *
- * @param[in] file yaml 文档
- * @param[in] key  完整键名，'.' 分隔
- * @return 对应的值；找不到返回 NULL
- */
-yaml_type_t *yaml_find(yaml_t *file,const char *key);
-
-/* 取 mapping 下名字为 name 的子映射；不是映射时返回 NULL */
-yaml_type_t *yaml_lookup_mapping(yaml_mapping_t *mapping,const char *name);
-
-/* value 为 NULL 或 YAML_NULL 时返回 1（缺键和空值都算空） */
-int yaml_is_null(yaml_type_t *tp);
+void yaml_write(FILE *fp,confc_t *doc);
 
 /* ---- JSON ---- */
 
@@ -407,7 +395,7 @@ int yaml_is_null(yaml_type_t *tp);
    字符串里的裸控制字符和非法 UTF-8 也算语法错误；嵌套最多 256 层。
    语法错误时整棵树作废，json_load* 返回 root 为 NULL 的空树 */
 
-/* json_ 的类型名和标签保留为别名 */
+/* json_ 只保留类型别名；查找、存取、加键、卸载都用 confc_* */
 typedef confc_type_t json_type_t;
 typedef confc_pair_t json_pair_t;
 typedef confc_string_t json_string_t;
@@ -425,35 +413,10 @@ typedef confc_t json_t;
 #define JSON_ARRAY CONFC_ARRAY
 #define JSON_OBJECT CONFC_TABLE
 
-char *json_take_string(json_type_t *tp);
-long json_take_integer(json_type_t *tp);
-double json_take_float(json_type_t *tp);
-int json_take_boolean(json_type_t *tp);
-
 json_t json_load(const char *filename);
 json_t json_load_from_memory(const char *file);
-void json_unload(json_t *file);
-
-/* key 会被拷贝；value 的所有权交给 object（重复键覆盖旧值，失败也会释放 value） */
-void json_add_pair(json_object_t *object,const char *key,json_type_t *value);
-
-/**
- * @brief 按完整键名查找，key 形如 "a.b"、"items.0.name"。
- *
- * 当前节点是对象时按名字取键；是数组时这一级必须是十进制下标。
- * 键名本身带 '.' 时这个函数表达不了，请用 json_lookup_object。
- *
- * @param[in] file json 文档
- * @param[in] key  完整键名，'.' 分隔
- * @return 对应的值；找不到返回 NULL
- */
-json_type_t *json_find(json_t *file,const char *key);
-
-/* 取 object 下名字为 name 的子对象；不是对象时返回 NULL */
-json_type_t *json_lookup_object(json_object_t *object,const char *name);
-
-/* value 为 NULL 或 JSON_NULL 时返回 1（缺键和空值都算空） */
-int json_is_null(json_type_t *tp);
+void json_write(FILE *fp,confc_t *doc);
+char *json_write_to_memory(confc_t *doc);
 
 
 
@@ -507,6 +470,8 @@ size_t json_cache_trim(json_cache_t *cache);
 #include <pwd.h>
 #include <limits.h>
 #include <math.h>
+#include <time.h>
+#include <stdarg.h>
 #include <sys/stat.h>
 
 #ifdef CONFC_DEBUG_OUTPUT
@@ -901,123 +866,8 @@ confc_t confc_from_ini(const ini_t *file){
     return ret;
 }
 
-/* toml_ / yaml_ / json_ 的同名函数保留成薄包装：类型已经是同一套，转调统一实现即可 */
-
-char *toml_take_string(toml_type_t *tp){
-    return confc_take_string(tp);
-}
-
-long toml_take_integer(toml_type_t *tp){
-    return confc_take_integer(tp);
-}
-
-double toml_take_float(toml_type_t *tp){
-    return confc_take_float(tp);
-}
-
-int toml_take_boolean(toml_type_t *tp){
-    return confc_take_boolean(tp);
-}
-
-toml_type_t *toml_find(toml_t *file,const char *key){
-    return confc_find((confc_type_t *)file,key);
-}
-
-toml_type_t *toml_lookup_table(toml_table_t *table,const char *name){
-    return confc_lookup_table(table,name);
-}
-
-void toml_add_pair(toml_table_t *table,toml_pair_t *pair){
-    if(table==NULL||pair==NULL){
-        confc_log_err("toml_add_pair: nullptr argument\n");
-        return;
-    }
-    confc_add_pair(table,pair->key?pair->key:"",pair->value);
-}
-
-void toml_unload(toml_t *file){
-    if(file==NULL){
-        return;
-    }
-    for(size_t i=0;i<file->size;i++){
-        free(file->pairs[i].key);
-        confc_free_value(file->pairs[i].value);
-    }
-    free(file->pairs);
-    file->pairs=NULL;
-    file->size=0;
-}
-
-char *yaml_take_string(yaml_type_t *tp){
-    return confc_take_string(tp);
-}
-
-long yaml_take_integer(yaml_type_t *tp){
-    return confc_take_integer(tp);
-}
-
-double yaml_take_float(yaml_type_t *tp){
-    return confc_take_float(tp);
-}
-
-int yaml_take_boolean(yaml_type_t *tp){
-    return confc_take_boolean(tp);
-}
-
-int yaml_is_null(yaml_type_t *tp){
-    return confc_is_null(tp);
-}
-
-yaml_type_t *yaml_find(yaml_t *file,const char *key){
-    return file==NULL?NULL:confc_find(file->root,key);
-}
-
-yaml_type_t *yaml_lookup_mapping(yaml_mapping_t *mapping,const char *name){
-    return confc_lookup_table(mapping,name);
-}
-
-void yaml_add_pair(yaml_mapping_t *mapping,const char *key,yaml_type_t *value){
-    confc_add_pair(mapping,key,value);
-}
-
-void yaml_unload(yaml_t *file){
-    confc_unload(file);
-}
-
-char *json_take_string(json_type_t *tp){
-    return confc_take_string(tp);
-}
-
-long json_take_integer(json_type_t *tp){
-    return confc_take_integer(tp);
-}
-
-double json_take_float(json_type_t *tp){
-    return confc_take_float(tp);
-}
-
-int json_take_boolean(json_type_t *tp){
-    return confc_take_boolean(tp);
-}
-
-int json_is_null(json_type_t *tp){
-    return confc_is_null(tp);
-}
-
-json_type_t *json_find(json_t *file,const char *key){
-    return file==NULL?NULL:confc_find(file->root,key);
-}
-
-json_type_t *json_lookup_object(json_object_t *object,const char *name){
-    return confc_lookup_table(object,name);
-}
-
-void json_add_pair(json_object_t *object,const char *key,json_type_t *value){
-    confc_add_pair(object,key,value);
-}
-
-void json_unload(json_t *file){
-    confc_unload(file);
+void toml_write(FILE *fp,confc_t *doc){
+    confc_write_toml(fp,doc);
 }
 
 static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i);
@@ -1054,6 +904,21 @@ static inline int da_clear(void *array);
 #define DA_STR_T
 typedef darray_t(char) da_str;
 #endif
+
+/* 写出的目标：FILE* 或内存缓冲，二选一。三种格式共用这一层，
+   "写到文件"和"写到内存"就不必各抄一份转义和格式化逻辑 */
+typedef struct {
+    FILE *fp;
+    da_str *mem;
+    int failed;
+}confc_out_t;
+
+static void confc_toml_value(confc_out_t *out,confc_type_t *v);
+static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path);
+static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent);
+static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent);
+static void confc_yaml_array(confc_out_t *out,confc_array_t *arr,int indent);
+static void confc_json_value(confc_out_t *out,confc_type_t *v);
 
 static int confc_append_range(da_str *dst,const char *begin,const char *end){
     if(end<=begin){
@@ -2179,6 +2044,8 @@ void ini_write(FILE *fp,ini_t *file){
     }
 }
 
+#if CONFC_POSIX_IO
+
 static int ini_write_pieces(int fd,const char **piece,const size_t *size,size_t count){
     for(size_t k=0,off=0;k<count;){
         if(off==size[k]){
@@ -2227,6 +2094,8 @@ void ini_write_fd(int fd,ini_t *file){
         }
     }
 }
+
+#endif
 
 ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
     if(file==NULL||section==NULL){
@@ -2533,7 +2402,7 @@ const char *ini_lookup_from_section(ini_section_t *section,const char *key){
 
 
 toml_t toml_load(const char *filename){
-    toml_t ret={CONFC_TABLE,NULL,0};
+    toml_t ret={NULL};
     char *mem=confc_read_file(filename,"toml_load");
     if(mem==NULL){
         return ret;
@@ -2815,9 +2684,8 @@ static confc_table_t *toml_descend(confc_table_t *table,const char *seg,int crea
         if(sub==NULL){
             return NULL;
         }
-        confc_pair_t pair={.key=(char *)seg,.value=(confc_type_t *)sub};
-        toml_add_pair(table,&pair);
-        /* 加入失败（OOM）时 sub 已被 toml_add_pair 释放 */
+        confc_add_pair(table,seg,(confc_type_t *)sub);
+        /* 加入失败（OOM）时 sub 已被 confc_add_pair 释放 */
         v=confc_table_get(table,seg,strlen(seg));
         if(v!=(confc_type_t *)sub){
             return NULL;
@@ -2898,8 +2766,7 @@ static int toml_add_inline_value(confc_table_t *table,char **segs,size_t size,co
             return 1;
         }
     }
-    confc_pair_t pair={.key=segs[size-1],.value=value};
-    toml_add_pair(target,&pair);   /* 失败时也会释放 value */
+    confc_add_pair(target,segs[size-1],value);   /* 失败时也会释放 value */
     return 0;
 }
 
@@ -3016,8 +2883,7 @@ static confc_table_t *toml_append_array_table(confc_table_t *cur,char *last,conf
             arr->tp=CONFC_ARRAY_OF_TABLES;
             arr->items=NULL;
             arr->size=0;
-            confc_pair_t pair={.key=last,.value=(confc_type_t *)arr};
-            toml_add_pair(cur,&pair);
+            confc_add_pair(cur,last,(confc_type_t *)arr);
             exist=confc_table_get(cur,last,strlen(last));
         }
     }
@@ -3047,8 +2913,7 @@ static confc_table_t *toml_open_table(confc_table_t *cur,char *last,confc_type_t
     if(exist==NULL){
         confc_table_t *sub=toml_new_table();
         if(sub!=NULL){
-            confc_pair_t pair={.key=last,.value=(confc_type_t *)sub};
-            toml_add_pair(cur,&pair);
+            confc_add_pair(cur,last,(confc_type_t *)sub);
             exist=confc_table_get(cur,last,strlen(last));
         }
     }
@@ -3062,7 +2927,7 @@ static confc_table_t *toml_open_table(confc_table_t *cur,char *last,confc_type_t
     return NULL;
 }
 
-static confc_table_t *toml_header_target(toml_t *ret,char **segs,size_t size,int aot){
+static confc_table_t *toml_header_target(confc_table_t *ret,char **segs,size_t size,int aot){
     confc_table_t *cur=ret;
     for(size_t k=0;k+1<size;k++){
         cur=toml_descend(cur,segs[k],1);
@@ -3082,7 +2947,7 @@ static confc_table_t *toml_header_target(toml_t *ret,char **segs,size_t size,int
     return toml_open_table(cur,last,exist);
 }
 
-static void toml_parse_per_pair(toml_t *ret,confc_table_t **now_table,int *now_detached,const char *file,size_t *i){
+static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int *now_detached,const char *file,size_t *i){
 #define i (*i)
 
     /* 键/表名的各个段（malloc 的字符串），'.' 分隔；引号段里的 '.' 属于段本身 */
@@ -3222,8 +3087,7 @@ static void toml_parse_per_pair(toml_t *ret,confc_table_t **now_table,int *now_d
             }
         }
         if(target!=NULL){
-            confc_pair_t pair={.key=segs.arr[segs.size-1],.value=v};
-            toml_add_pair(target,&pair);
+            confc_add_pair(target,segs.arr[segs.size-1],v);
             v=NULL;   /* 所有权已交给表（失败时也会被释放） */
         }
     }
@@ -3241,18 +3105,22 @@ L_DONE:
 }
 
 toml_t toml_load_from_memory(const char *file){
-    toml_t ret={CONFC_TABLE,NULL,0};
+    toml_t ret={NULL};
     if(file==NULL){
         return ret;
     }
 
-    /* 根本身就是表：表头出现之前的键值直接放进 ret */
-    confc_table_t *now_table=&ret;
+    /* 根是一张表：表头出现之前的键值直接放进它 */
+    confc_type_t *root=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+    if(root==NULL){
+        return ret;
+    }
+    confc_table_t *now_table=(confc_table_t *)root;
     int now_detached=0;
     size_t i=0;
     while(file[i]!='\0'){
         size_t before=i;
-        toml_parse_per_pair(&ret,&now_table,&now_detached,file,&i);
+        toml_parse_per_pair((confc_table_t *)root,&now_table,&now_detached,file,&i);
         if(i==before){
             i++;   /* 保证一定前进，避免死循环 */
         }
@@ -3263,6 +3131,7 @@ toml_t toml_load_from_memory(const char *file){
         confc_free_value((confc_type_t *)now_table);
     }
 
+    ret.root=root;
     return ret;
 }
 
@@ -4062,7 +3931,7 @@ static confc_type_t *yaml_parse_flow_map(const char *file,size_t *i){
             }
         }
         /* {a} / {a: }：没有值，item 保持 NULL，add_pair 会补一个空值节点 */
-        yaml_add_pair(mapping,key,item);
+        confc_add_pair(mapping,key,item);
         free(key);
 
         yaml_skip_flow_space(file,&i);
@@ -4185,7 +4054,7 @@ static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent){
             child=yaml_parse_node(file,&i,yaml_column(file,i),indent);
             yaml_finish_line(file,&i);
         }
-        yaml_add_pair(mapping,key,child);
+        confc_add_pair(mapping,key,child);
         free(key);
 
         size_t pos;
@@ -4538,6 +4407,10 @@ yaml_t yaml_load_from_memory(const char *file){
     size_t i=0;
     ret.root=yaml_parse_document(file,&i);
     return ret;
+}
+
+void yaml_write(FILE *fp,confc_t *doc){
+    confc_write_yaml(fp,doc);
 }
 
 
@@ -5122,6 +4995,661 @@ json_t json_load_from_memory(const char *file){
     return ret;
 }
 
+void json_write(FILE *fp,confc_t *doc){
+    confc_write_json(fp,doc);
+}
+char *json_write_to_memory(confc_t *doc){
+    return confc_write_json_to_memory(doc);
+}
+
+
+/* ---------- 写出 TOML / YAML / JSON ---------- */
+static void confc_out_char(confc_out_t *out,int c){
+    if(out->fp!=NULL){
+        fputc(c,out->fp);
+        return;
+    }
+    char ch=(char)c;
+    out->failed|=da_add(sizeof(char),out->mem,&ch);
+}
+
+static void confc_out_str(confc_out_t *out,const char *s){
+    if(out->fp!=NULL){
+        fputs(s,out->fp);
+        return;
+    }
+    out->failed|=confc_append_range(out->mem,s,s+strlen(s));
+}
+
+static void confc_out_write(confc_out_t *out,const char *s,size_t n){
+    if(out->fp!=NULL){
+        fwrite(s,1,n,out->fp);
+        return;
+    }
+    out->failed|=da_add_range(sizeof(char),out->mem,s,n);
+}
+
+/* 格式化后走同一条输出路径；缓冲区按最长的输出（日期时间、%ld、%.17g）留足 */
+static void confc_out_fmt(confc_out_t *out,const char *fmt,...){
+    char buf[128];
+    va_list ap;
+    va_start(ap,fmt);
+    vsnprintf(buf,sizeof(buf),fmt,ap);
+    va_end(ap);
+    confc_out_str(out,buf);
+}
+
+
+/* 浮点按 %.17g 输出，读回来还是同一个 double；没有小数点 / 指数时补 .0，
+   免得三种解析器都把它当整数。YAML 的无穷 / NaN 要写成 .inf / .nan */
+static void confc_write_float(confc_out_t *out,double v,int yaml_style){
+    if(isnan(v)){
+        confc_out_str(out,yaml_style?".nan":"nan");
+        return;
+    }
+    if(isinf(v)){
+        if(v<0){
+            confc_out_str(out,yaml_style?"-.inf":"-inf");
+        }else{
+            confc_out_str(out,yaml_style?".inf":"inf");
+        }
+        return;
+    }
+    char buf[64];
+    snprintf(buf,sizeof(buf),"%.17g",v);
+    confc_out_str(out,buf);
+    if(strpbrk(buf,".eE")==NULL){
+        confc_out_str(out,".0");
+    }
+}
+
+/* TOML 基本字符串的转义结果追加到 out（不含两端引号）：键名和值共用这一份 */
+static void confc_toml_escape(da_str *out,const char *s){
+    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
+        unsigned char c=*p;
+        const char *esc=NULL;
+        switch(c){
+        case '\"':
+            esc="\\\"";
+            break;
+        case '\\':
+            esc="\\\\";
+            break;
+        case '\b':
+            esc="\\b";
+            break;
+        case '\t':
+            esc="\\t";
+            break;
+        case '\n':
+            esc="\\n";
+            break;
+        case '\f':
+            esc="\\f";
+            break;
+        case '\r':
+            esc="\\r";
+            break;
+        default:
+            break;
+        }
+        if(esc!=NULL){
+            da_add_range(sizeof(char),out,esc,strlen(esc));
+        }else if(c<0x20||c==0x7f){
+            char buf[8];
+            snprintf(buf,sizeof(buf),"\\u%04X",(unsigned)c);
+            da_add_range(sizeof(char),out,buf,strlen(buf));
+        }else{
+            da_add(sizeof(char),out,&c);
+        }
+    }
+}
+
+static void confc_toml_string(confc_out_t *out,const char *s){
+    da_str text;
+    da_init(&text);
+    confc_toml_escape(&text,s);
+    confc_out_char(out,'\"');
+    if(text.size>0){
+        confc_out_write(out,text.arr,text.size);
+    }
+    confc_out_char(out,'\"');
+    da_clear(&text);
+}
+
+/* 只含字母数字和 _ - 的键名可以裸写，其余（空串、带点、带引号、非 ASCII）要包起来 */
+static int confc_toml_bare(const char *key){
+    if(key[0]=='\0'){
+        return 0;
+    }
+    for(const char *p=key;*p!='\0';p++){
+        char c=*p;
+        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-')){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void confc_toml_key(confc_out_t *out,const char *key){
+    if(confc_toml_bare(key)){
+        confc_out_str(out,key);
+    }else{
+        confc_toml_string(out,key);
+    }
+}
+
+/* 表头路径：不带结尾 '\0'，输出时按长度写，回退上一层只要把 size 改回去 */
+static void confc_toml_path(da_str *path,const char *key){
+    if(path->size>0){
+        da_add(sizeof(char),path,".");
+    }
+    if(confc_toml_bare(key)){
+        da_add_range(sizeof(char),path,key,strlen(key));
+    }else{
+        da_add(sizeof(char),path,"\"");
+        confc_toml_escape(path,key);
+        da_add(sizeof(char),path,"\"");
+    }
+}
+
+static void confc_toml_header(confc_out_t *out,da_str *path,int aot){
+    const char *text=path->size>0?path->arr:"";
+    confc_out_char(out,'\n');
+    confc_out_str(out,aot?"[[":"[");
+    confc_out_write(out,text,path->size);
+    confc_out_str(out,aot?"]]":"]");
+    confc_out_char(out,'\n');
+}
+
+/* TOML 没有 null，其余类型都写得出来 */
+static int confc_toml_ok(confc_type_t *v){
+    if(v==NULL){
+        return 0;
+    }
+    if(*v==CONFC_NULL){
+        confc_log_err("confc_write_toml: null is not supported, skipped\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* time 是 UTC 秒、offset 是相对 UTC 的偏移（东为正）：先换算成当地墙钟再格式化 */
+static void confc_toml_datetime(confc_out_t *out,unsigned long time,long offset){
+    struct tm epoch={.tm_mday=1,.tm_year=70};
+    time_t local=(time_t)time+(time_t)offset;
+    struct tm *tm=gmtime(&local);
+    if(tm==NULL){
+        confc_log_err("confc_write_toml: datetime out of range, written as epoch\n");
+        tm=&epoch;
+        offset=0;
+    }
+    confc_out_fmt(out,"%04d-%02d-%02dT%02d:%02d:%02d",
+        tm->tm_year+1900,tm->tm_mon+1,tm->tm_mday,tm->tm_hour,tm->tm_min,tm->tm_sec);
+    if(offset==0){
+        confc_out_char(out,'Z');
+    }else{
+        long a=offset<0?-offset:offset;
+        confc_out_fmt(out,"%c%02ld:%02ld",offset<0?'-':'+',a/3600,(a%3600)/60);
+    }
+}
+
+static void confc_toml_inline(confc_out_t *out,confc_table_t *t){
+    int any=0;
+    confc_out_char(out,'{');
+    for(size_t i=0;i<t->size;i++){
+        confc_type_t *v=t->pairs[i].value;
+        if(!confc_toml_ok(v)){
+            continue;
+        }
+        confc_out_str(out,any?", ":" ");
+        any=1;
+        confc_toml_key(out,t->pairs[i].key);
+        confc_out_str(out," = ");
+        confc_toml_value(out,v);
+    }
+    confc_out_str(out,any?" }":"}");
+}
+
+static void confc_toml_array(confc_out_t *out,confc_array_t *arr){
+    int any=0;
+    confc_out_char(out,'[');
+    for(size_t i=0;i<arr->size;i++){
+        confc_type_t *v=arr->items[i];
+        if(!confc_toml_ok(v)){
+            continue;
+        }
+        if(any){
+            confc_out_str(out,", ");
+        }
+        any=1;
+        confc_toml_value(out,v);
+    }
+    confc_out_char(out,']');
+}
+
+static void confc_toml_value(confc_out_t *out,confc_type_t *v){
+    switch(*v){
+    case CONFC_STRING:
+        confc_toml_string(out,((confc_string_t *)v)->str);
+        break;
+    case CONFC_INTEGER:
+        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        break;
+    case CONFC_FLOAT:
+        confc_write_float(out,((confc_float_t *)v)->v,0);
+        break;
+    case CONFC_BOOLEAN:
+        confc_out_str(out,((confc_boolean_t *)v)->v?"true":"false");
+        break;
+    case CONFC_DATETIME:
+        confc_toml_datetime(out,((confc_datetime_t *)v)->time,((confc_datetime_t *)v)->offset);
+        break;
+    case CONFC_ARRAY:
+    case CONFC_ARRAY_OF_TABLES:
+        confc_toml_array(out,(confc_array_t *)v);
+        break;
+    case CONFC_TABLE:
+        confc_toml_inline(out,(confc_table_t *)v);
+        break;
+    default:
+        break;   /* null 已经在上一层跳过 */
+    }
+}
+
+/* 数组表：每个元素一个 [[path]] 表头 */
+static void confc_toml_aot(confc_out_t *out,confc_array_t *arr,da_str *path){
+    for(size_t k=0;k<arr->size;k++){
+        confc_type_t *item=arr->items[k];
+        if(item==NULL||*item!=CONFC_TABLE){
+            confc_log_err("confc_write_toml: array-of-tables element is not a table, skipped\n");
+            continue;
+        }
+        confc_toml_header(out,path,1);
+        confc_toml_table(out,(confc_table_t *)item,path);
+    }
+}
+
+static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
+    /* 第一遍：本层的标量和数组直接 key = value。TOML 要求表头之前的键都属于当前表，
+       所以子表和数组表必须留到第二遍 */
+    for(size_t i=0;i<t->size;i++){
+        confc_type_t *v=t->pairs[i].value;
+        if(v==NULL||*v==CONFC_TABLE||*v==CONFC_ARRAY_OF_TABLES){
+            continue;
+        }
+        if(!confc_toml_ok(v)){
+            continue;
+        }
+        confc_toml_key(out,t->pairs[i].key);
+        confc_out_str(out," = ");
+        confc_toml_value(out,v);
+        confc_out_char(out,'\n');
+    }
+    for(size_t i=0;i<t->size;i++){
+        confc_type_t *v=t->pairs[i].value;
+        if(v==NULL){
+            continue;
+        }
+        if(*v==CONFC_TABLE){
+            size_t save=path->size;
+            confc_toml_path(path,t->pairs[i].key);
+            confc_toml_header(out,path,0);
+            confc_toml_table(out,(confc_table_t *)v,path);
+            path->size=save;
+        }else if(*v==CONFC_ARRAY_OF_TABLES){
+            size_t save=path->size;
+            confc_toml_path(path,t->pairs[i].key);
+            confc_toml_aot(out,(confc_array_t *)v,path);
+            path->size=save;
+        }
+    }
+}
+
+void confc_write_toml(FILE *fp,confc_t *doc){
+    if(fp==NULL||doc==NULL||doc->root==NULL){
+        confc_log_err("confc_write_toml: fp, doc or root is NULL\n");
+        return;
+    }
+    if(*doc->root!=CONFC_TABLE){
+        confc_log_err("confc_write_toml: TOML root must be a table\n");
+        return;
+    }
+    da_str path;
+    da_init(&path);
+    confc_out_t out={fp,NULL,0};
+    confc_toml_table(&out,(confc_table_t *)doc->root,&path);
+    da_clear(&path);
+}
+
+static void confc_yaml_indent(confc_out_t *out,int indent){
+    for(int i=0;i<indent;i++){
+        confc_out_char(out,' ');
+    }
+}
+
+/* 一律用双引号包起来：裸标量会被当成数字 / 布尔 / null，或者被 ':' '#' 之类截断 */
+static void confc_yaml_string(confc_out_t *out,const char *s){
+    confc_out_char(out,'\"');
+    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
+        unsigned char c=*p;
+        const char *esc=NULL;
+        switch(c){
+        case '\"':
+            esc="\\\"";
+            break;
+        case '\\':
+            esc="\\\\";
+            break;
+        case '\b':
+            esc="\\b";
+            break;
+        case '\t':
+            esc="\\t";
+            break;
+        case '\n':
+            esc="\\n";
+            break;
+        case '\f':
+            esc="\\f";
+            break;
+        case '\r':
+            esc="\\r";
+            break;
+        case '\a':
+            esc="\\a";
+            break;
+        case '\v':
+            esc="\\v";
+            break;
+        default:
+            break;
+        }
+        if(esc!=NULL){
+            confc_out_str(out,esc);
+        }else if(c<0x20||c==0x7f){
+            confc_out_fmt(out,"\\x%02X",(unsigned)c);
+        }else{
+            confc_out_char(out,c);
+        }
+    }
+    confc_out_char(out,'\"');
+}
+
+/* 这套 YAML 表示里没有日期时间（解析时也不会产生），写不出去 */
+static int confc_yaml_ok(confc_type_t *v){
+    if(v==NULL){
+        return 0;
+    }
+    if(*v==CONFC_DATETIME){
+        confc_log_err("confc_write_yaml: datetime is not supported, skipped\n");
+        return 0;
+    }
+    return 1;
+}
+
+/* 标量和空集合写成一行；非空集合由调用方换行后展开 */
+static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
+    switch(*v){
+    case CONFC_NULL:
+        confc_out_str(out,"null");
+        break;
+    case CONFC_STRING:
+        confc_yaml_string(out,((confc_string_t *)v)->str);
+        break;
+    case CONFC_INTEGER:
+        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        break;
+    case CONFC_FLOAT:
+        confc_write_float(out,((confc_float_t *)v)->v,1);
+        break;
+    case CONFC_BOOLEAN:
+        confc_out_str(out,((confc_boolean_t *)v)->v?"true":"false");
+        break;
+    case CONFC_TABLE:
+        confc_out_str(out,"{}");
+        break;
+    case CONFC_ARRAY:
+    case CONFC_ARRAY_OF_TABLES:
+        confc_out_str(out,"[]");
+        break;
+    default:
+        break;
+    }
+}
+
+/* 接在 "key:" 后面：标量 / 空集合同行写，非空集合换行后缩进两格展开 */
+static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent){
+    int empty=(*v==CONFC_TABLE&&((confc_table_t *)v)->size==0)||
+        ((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)v)->size==0);
+    if(*v==CONFC_TABLE&&!empty){
+        confc_out_char(out,'\n');
+        confc_yaml_table(out,(confc_table_t *)v,indent+2);
+    }else if((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&!empty){
+        confc_out_char(out,'\n');
+        confc_yaml_array(out,(confc_array_t *)v,indent+2);
+    }else{
+        confc_out_char(out,' ');
+        confc_yaml_inline(out,v);
+        confc_out_char(out,'\n');
+    }
+}
+
+static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent){
+    for(size_t i=0;i<t->size;i++){
+        confc_type_t *v=t->pairs[i].value;
+        if(!confc_yaml_ok(v)){
+            continue;
+        }
+        confc_yaml_indent(out,indent);
+        confc_yaml_string(out,t->pairs[i].key);
+        confc_out_char(out,':');
+        confc_yaml_value(out,v,indent);
+    }
+}
+
+static void confc_yaml_array(confc_out_t *out,confc_array_t *arr,int indent){
+    for(size_t i=0;i<arr->size;i++){
+        confc_type_t *v=arr->items[i];
+        if(!confc_yaml_ok(v)){
+            continue;
+        }
+        confc_yaml_indent(out,indent);
+        int block=(*v==CONFC_TABLE&&((confc_table_t *)v)->size>0)||
+            ((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)v)->size>0);
+        if(block){
+            /* '-' 单独一行、内容缩进两格，比 "- key: value" 的紧凑写法好生成 */
+            confc_out_char(out,'-');
+            confc_yaml_value(out,v,indent);
+        }else{
+            confc_out_str(out,"- ");
+            confc_yaml_inline(out,v);
+            confc_out_char(out,'\n');
+        }
+    }
+}
+
+void confc_write_yaml(FILE *fp,confc_t *doc){
+    if(fp==NULL||doc==NULL||doc->root==NULL){
+        confc_log_err("confc_write_yaml: fp, doc or root is NULL\n");
+        return;
+    }
+    confc_type_t *root=doc->root;
+    if(!confc_yaml_ok(root)){
+        return;
+    }
+    confc_out_t out={fp,NULL,0};
+    if(*root==CONFC_TABLE&&((confc_table_t *)root)->size>0){
+        confc_yaml_table(&out,(confc_table_t *)root,0);
+    }else if((*root==CONFC_ARRAY||*root==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)root)->size>0){
+        confc_yaml_array(&out,(confc_array_t *)root,0);
+    }else{
+        confc_yaml_inline(&out,root);
+        confc_out_char(&out,'\n');
+    }
+}
+
+/* JSON 只认 \" \\ \b \f \n \r \t，其余控制字符一律 \u00XX；没有 \a \v \xNN */
+static void confc_json_string(confc_out_t *out,const char *s){
+    confc_out_char(out,'\"');
+    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
+        unsigned char c=*p;
+        const char *esc=NULL;
+        switch(c){
+        case '\"':
+            esc="\\\"";
+            break;
+        case '\\':
+            esc="\\\\";
+            break;
+        case '\b':
+            esc="\\b";
+            break;
+        case '\t':
+            esc="\\t";
+            break;
+        case '\n':
+            esc="\\n";
+            break;
+        case '\f':
+            esc="\\f";
+            break;
+        case '\r':
+            esc="\\r";
+            break;
+        default:
+            break;
+        }
+        if(esc!=NULL){
+            confc_out_str(out,esc);
+        }else if(c<0x20){
+            confc_out_fmt(out,"\\u%04X",(unsigned)c);
+        }else{
+            confc_out_char(out,c);
+        }
+    }
+    confc_out_char(out,'\"');
+}
+
+/* JSON 没有日期时间，也写不了 inf / nan */
+static int confc_json_ok(confc_type_t *v){
+    if(v==NULL){
+        return 0;
+    }
+    if(*v==CONFC_DATETIME){
+        confc_log_err("confc_write_json: datetime is not supported, skipped\n");
+        return 0;
+    }
+    if(*v==CONFC_FLOAT){
+        double d=((confc_float_t *)v)->v;
+        if(isnan(d)||isinf(d)){
+            confc_log_err("confc_write_json: inf/nan is not supported, skipped\n");
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void confc_json_array(confc_out_t *out,confc_array_t *arr){
+    int any=0;
+    confc_out_char(out,'[');
+    for(size_t i=0;i<arr->size;i++){
+        confc_type_t *v=arr->items[i];
+        if(!confc_json_ok(v)){
+            continue;
+        }
+        if(any){
+            confc_out_char(out,',');
+        }
+        any=1;
+        confc_json_value(out,v);
+    }
+    confc_out_char(out,']');
+}
+
+static void confc_json_object(confc_out_t *out,confc_table_t *t){
+    int any=0;
+    confc_out_char(out,'{');
+    for(size_t i=0;i<t->size;i++){
+        confc_type_t *v=t->pairs[i].value;
+        if(!confc_json_ok(v)){
+            continue;
+        }
+        if(any){
+            confc_out_char(out,',');
+        }
+        any=1;
+        confc_json_string(out,t->pairs[i].key);
+        confc_out_char(out,':');
+        confc_json_value(out,v);
+    }
+    confc_out_char(out,'}');
+}
+
+static void confc_json_value(confc_out_t *out,confc_type_t *v){
+    switch(*v){
+    case CONFC_NULL:
+        confc_out_str(out,"null");
+        break;
+    case CONFC_STRING:
+        confc_json_string(out,((confc_string_t *)v)->str);
+        break;
+    case CONFC_INTEGER:
+        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        break;
+    case CONFC_FLOAT:
+        confc_write_float(out,((confc_float_t *)v)->v,0);
+        break;
+    case CONFC_BOOLEAN:
+        confc_out_str(out,((confc_boolean_t *)v)->v?"true":"false");
+        break;
+    case CONFC_ARRAY:
+    case CONFC_ARRAY_OF_TABLES:
+        confc_json_array(out,(confc_array_t *)v);
+        break;
+    case CONFC_TABLE:
+        confc_json_object(out,(confc_table_t *)v);
+        break;
+    default:
+        break;   /* 日期时间已经在上一层跳过 */
+    }
+}
+
+void confc_write_json(FILE *fp,confc_t *doc){
+    if(fp==NULL||doc==NULL||doc->root==NULL){
+        confc_log_err("confc_write_json: fp, doc or root is NULL\n");
+        return;
+    }
+    if(!confc_json_ok(doc->root)){
+        return;
+    }
+    confc_out_t out={fp,NULL,0};
+    confc_json_value(&out,doc->root);
+    confc_out_char(&out,'\n');
+}
+
+/* 写成 malloc 出来的字符串，调用者 free；doc / root 为空、根类型写不出去或分配失败返回 NULL */
+char *confc_write_json_to_memory(confc_t *doc){
+    if(doc==NULL||doc->root==NULL){
+        confc_log_err("confc_write_json_to_memory: doc or root is NULL\n");
+        return NULL;
+    }
+    if(!confc_json_ok(doc->root)){
+        return NULL;
+    }
+    da_str mem;
+    da_init(&mem);
+    confc_out_t out={NULL,&mem,0};
+    confc_json_value(&out,doc->root);
+    confc_out_char(&out,'\n');
+    confc_out_char(&out,'\0');
+    if(out.failed){
+        confc_log_err("confc_write_json_to_memory: out of memory\n");
+        da_clear(&mem);
+        return NULL;
+    }
+    return mem.arr;
+}
 
 /* ---------- 带缓存的查找 ---------- */
 
@@ -5299,7 +5827,7 @@ confc_type_t *toml_find_with_cache(toml_t *file,toml_cache_t *cache,const char *
         return (confc_type_t *)hit;
     }
 
-    confc_type_t *value=toml_find(file,key);
+    confc_type_t *value=file==NULL?NULL:confc_find(file->root,key);
     if(file!=NULL){
         confc_cache_put(cache,key,value);
     }
@@ -5324,7 +5852,7 @@ confc_type_t *yaml_find_with_cache(yaml_t *file,yaml_cache_t *cache,const char *
         return (confc_type_t *)hit;
     }
 
-    confc_type_t *value=yaml_find(file,key);
+    confc_type_t *value=file==NULL?NULL:confc_find(file->root,key);
     if(file!=NULL){
         confc_cache_put(cache,key,value);
     }
@@ -5349,7 +5877,7 @@ confc_type_t *json_find_with_cache(json_t *file,json_cache_t *cache,const char *
         return (confc_type_t *)hit;
     }
 
-    confc_type_t *value=json_find(file,key);
+    confc_type_t *value=file==NULL?NULL:confc_find(file->root,key);
     if(file!=NULL){
         confc_cache_put(cache,key,value);
     }
