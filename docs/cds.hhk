@@ -63,6 +63,16 @@
 <LI><OBJECT type="text/sitemap"><param name="Name" value="da_pop"><param name="Local" value="html/darray.html#fn-da_pop"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="da_resize"><param name="Local" value="html/darray.html#fn-da_resize"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="darray_t"><param name="Local" value="html/darray.html#macro-darray_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_attribute_t"><param name="Local" value="html/markuplang.html#type-html_attribute_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_element_t"><param name="Local" value="html/markuplang.html#type-html_element_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_ELEMENTS"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_load"><param name="Local" value="html/markuplang.html#fn-html_load"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_load_from"><param name="Local" value="html/markuplang.html#fn-html_load_from"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_NULL"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_STRING"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_t"><param name="Local" value="html/markuplang.html#type-html_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_type_t"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="html_unload"><param name="Local" value="html/markuplang.html#fn-html_unload"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="IN_NO_ECHO"><param name="Local" value="html/input.html#macro-IN_NO_ECHO"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="IN_NO_HANDLE_CHAR"><param name="Local" value="html/input.html#macro-IN_NO_HANDLE_CHAR"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="ini_add_pair"><param name="Local" value="html/confc.html#fn-ini_add_pair"></OBJECT>

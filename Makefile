@@ -43,7 +43,7 @@ CHMCMD_PATH := $(CHMCMD)
 endif
 CHMCMD_PATH := $(abspath $(CHMCMD_PATH))
 
-HEADERS  := confc.h darray.h input.h rbtree.h
+HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h
 DOC_DIR  := docs
 HTML_DIR := $(DOC_DIR)/html
 XML_DIR  := build/docgen/xml
@@ -51,7 +51,7 @@ STAMP    := $(DOC_DIR)/.docs.stamp
 CHM      := $(DOC_DIR)/CDS.chm
 
 HTML_PAGES := $(HTML_DIR)/index.html $(HTML_DIR)/style.css \
-	$(addprefix $(HTML_DIR)/,confc.html darray.html input.html rbtree.html)
+	$(addprefix $(HTML_DIR)/,confc.html darray.html input.html rbtree.html markuplang.html)
 
 DOXYFILE := tools/docgen/Doxyfile
 DOCGEN   := tools/docgen/gen_docs.py

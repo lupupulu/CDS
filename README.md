@@ -28,9 +28,11 @@
    - `rbtree_find` 和 `rbtree_at` 返回节点里那份键值对的地址（归树所有，不要free）；`rbtree_size` 是节点总数，`rbtree_at(t,i)` 按比较函数的顺序取第i个（从0起）
    - 已知限制：键值负载按`size_t`对齐（64位下是8字节），对齐要求更高的类型不要直接当键值；没有迭代器，按名次取用`rbtree_at`
 
+5. markuplang.h：HTML 文档和片段解析
+
 ## HTML 解析
 
-在一个 `.c` 文件中定义 `MARKUPLANG_IMPLEMENTATION` 后包含 `markuplang.h`，其他调用文件直接包含头文件。
+在一个 `.c` 文件中定义 `MARKUPLANG_IMPLEMENTATION` 后包含 `markuplang.h`，其他调用文件直接包含头文件。链接 libcds 时直接包含头文件即可。在线阅览可打开 [HTML 解析参考页](docs/html/markuplang.html)。
 
 - `html_load(filename)` 从文件读取，`html_load_from(text)` 从以 `\0` 结尾的字符串读取。成功时返回 `html_t *`，由调用方用 `html_unload` 释放。空输入返回空树。读取失败、语法错误或内存分配失败时返回 `NULL`。可定义 `MARKUPLANG_DEBUG_OUTPUT` 查看错误日志。
 - `html_t.elements` 按源文件顺序保存根节点。`HTML_ELEMENTS` 节点用 `tag` 保存标签名、用 `attr` 和 `size` 保存属性、用 `content` 和 `content_size` 保存子节点。`HTML_STRING` 节点用 `text` 保存文本，保留空白。标签名和属性名中的 ASCII 大写字母会转成小写。重复属性保留首项，省略值时属性的 `content` 为 `NULL`，显式空值为 `""`。
@@ -48,7 +50,7 @@ git clone https://github.com/lupupulu/CDS.git
 
 CDS可以选择编译成静态库、共享库或直接使用
 
-但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h）放到一个可以被识别的文件夹
+但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h）放到一个可以被识别的文件夹
 
 *建议直接复制CDS文件夹到项目源码目录下，而如果需要全局的支持的话，对于linux，建议在/usr/local/include内创建CDS文件夹并复制头文件到其中，或者也可以复制到/usr/include，当然不建议用户那么做*
 
@@ -87,6 +89,9 @@ make clean    # 删除库文件、docs/ 和 build/
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
+
+#define MARKUPLANG_IMPLEMENTATION
+#include "markuplang.h"
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"

@@ -53,6 +53,11 @@ PAGES = [
         "file": "rbtree.h",
         "groups": [("api", "", ("rbtree_",))],
     },
+    {
+        "key": "markuplang",
+        "file": "markuplang.h",
+        "groups": [("api", "", ("html_", "HTML_"))],
+    },
 ]
 
 DOCTYPE = ('<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" '
@@ -1055,6 +1060,9 @@ QUICKSTART = """\
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
+
+#define MARKUPLANG_IMPLEMENTATION
+#include "markuplang.h"
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"

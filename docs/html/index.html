@@ -4,7 +4,7 @@
 <title>CDS Reference</title>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="rbtree.html">rbtree.h</a></span></div></div>
+<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="rbtree.html">rbtree.h</a><a href="markuplang.html">markuplang.h</a></span></div></div>
 <div class="wrap">
 <div class="pagehead">
 <h1>CDS 参考手册</h1>
@@ -21,6 +21,7 @@
 <tr><td class="name-cell"><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>11 个函数 · 1 个宏</td></tr>
 <tr><td class="name-cell"><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 20 个函数 · 2 个宏</td></tr>
 <tr><td class="name-cell"><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
+<tr><td class="name-cell"><a href="markuplang.html">markuplang.h</a></td><td>HTML 文档和片段解析</td><td>4 个类型 · 3 个函数</td></tr>
 </table></div>
 <div class="intro"><h2>快速开始</h2>
 <pre class="code">/* 只在一个 .c 文件里定义实现 */
@@ -32,6 +33,9 @@
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
+
+#define MARKUPLANG_IMPLEMENTATION
+#include "markuplang.h"
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"

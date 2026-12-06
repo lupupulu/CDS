@@ -65,6 +65,40 @@ tips = [
     '<code>RBTREE_IMPLEMENTATION</code> 只能在一个 .c 文件里定义。',
 ]
 
+[headers.markuplang]
+title = 'markuplang.h'
+chm_label = 'markuplang.h - HTML parser'
+subtitle = 'HTML 文档和片段解析'
+lead = '从文件或内存构建 HTML 节点树，按源顺序保留文本、子元素和属性。'
+tips = [
+    '直接使用时，在一个 .c 文件中定义 <code>MARKUPLANG_IMPLEMENTATION</code>。链接 libcds 时只需包含头文件。',
+    '可定义 <code>MARKUPLANG_DEBUG_OUTPUT</code> 查看解析错误。输入按字节读取，支持 UTF-8 BOM。',
+    '空输入返回空树，读取、解析或分配失败时返回 NULL。树及其成员由 <code>html_unload</code> 一次释放。',
+    '支持 <code>p</code>、<code>li</code>、<code>dt</code>、<code>dd</code> 的常见隐式闭合，最多嵌套 256 层。树按标签嵌套构建，支持有限的 HTML 容错规则。',
+    '跳过注释和 DOCTYPE。<code>script</code>、<code>style</code> 等保留原始正文。普通文本、属性、<code>title</code> 和 <code>textarea</code> 支持带分号的数字和常用命名字符引用。',
+]
+
+[types.html_type_t]
+brief = '节点的类型标签。HTML_ELEMENTS 表示元素，HTML_STRING 表示文本。'
+
+[types.html_element_t]
+brief = '树节点。元素节点用 tag、attr 和 size 保存标签及属性，用 content 和 content_size 保存有序子节点。文本节点使用 text。'
+
+[types.html_attribute_t]
+brief = '属性名和属性值。重复属性保留首项。省略值时 content 为 NULL，显式空值为空字符串。'
+
+[types.html_t]
+brief = 'HTML 解析结果。elements 和 size 描述按源码顺序排列的根节点，可同时包含元素和文本。'
+
+[functions.html_load]
+brief = '读取并解析 HTML 文件。空文件返回空树，失败返回 NULL。'
+
+[functions.html_load_from]
+brief = '解析以 NUL 结尾的 HTML 字符串。返回的树独立持有数据，失败返回 NULL。'
+
+[functions.html_unload]
+brief = '释放 HTML 树及其中的字符串、属性和子节点。参数允许为 NULL。'
+
 # ---------- 类型 ----------
 
 [types.ini_pair_t]

@@ -11,5 +11,6 @@
 <LI><OBJECT type="text/sitemap"><param name="Name" value="darray.h - dynamic array"><param name="Local" value="html/darray.html"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="input.h - terminal input"><param name="Local" value="html/input.html"></OBJECT>
 <LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree.h - red-black tree"><param name="Local" value="html/rbtree.html"></OBJECT>
+<LI><OBJECT type="text/sitemap"><param name="Name" value="markuplang.h - HTML parser"><param name="Local" value="html/markuplang.html"></OBJECT>
 </UL>
 </BODY></HTML>

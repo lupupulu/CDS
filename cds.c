@@ -7,5 +7,8 @@
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
 
+#define MARKUPLANG_IMPLEMENTATION
+#include "markuplang.h"
+
 #define INPUT_IMPLEMENTATION
 #include "input.h"
