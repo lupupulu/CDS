@@ -15,6 +15,7 @@
    - 表里的键统一按key升序保存、查找用二分：yaml / json不再保持插入顺序，`confc_add_pair`插入的位置由key决定
    - 统一枚举有9个值：旧代码里覆盖了本格式全部标签、又没有`default`的`switch`会多出`-Wswitch`提示
    - 写出：`confc_write_toml` / `confc_write_yaml` / `confc_write_json(FILE *fp,confc_t *doc)`；JSON另有`confc_write_json_to_memory(confc_t *doc)`，返回malloc出来的字符串（调用者free），失败或根类型写不出去时返回NULL，内容和写到文件的一致。这四个函数还各有一个格式前缀的等价写法：`toml_write` / `yaml_write` / `json_write` / `json_write_to_memory`，直接转调对应的`confc_write_*`。目标格式表达不了的节点**直接跳过并记一条日志**（需`CONFC_DEBUG_OUTPUT`才看得到）：TOML没有null，YAML / JSON没有日期时间，JSON还写不了inf / nan。TOML的根必须是表，子表写成`[path]`、数组表写成`[[path]]`；YAML的字符串和键一律双引号包起来，免得被当成数字 / 布尔 / null
+   - TOML 解析时，向内联表插入键值若分配失败，会丢弃整张内联表。写出时，构造表头路径若分配失败，会跳过该子表或数组表，继续写出同级表。开启 `CONFC_DEBUG_OUTPUT` 可查看错误日志。
    - ini可以转成共用的树：`confc_from_ini(&ini)`——每个段一个子表，根层的键直接放根表，值一律是字符串（INI没有类型）；结果持有自己的拷贝，用完`confc_unload(&doc)`
    - json的已知限制：嵌套最多256层；重复键保留最后一个；放不进`long`的整数按浮点保存；开头的UTF-8 BOM会被忽略
    - 带缓存的查找（可选）：要先`#include "rbtree.h"`再`#include "confc.h"`（直接使用时在同一个`.c`里定义`RBTREE_IMPLEMENTATION`，链接libcds时不用），此时ini / toml / yaml / json各有一组`init_cache` / `find_with_cache` / `free_cache` / `cache_trim`；缓存里没有的键才去文档里找，查过文档的键都会存进缓存（没找到的记成空值），下次连文档都不用再查

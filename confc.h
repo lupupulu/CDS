@@ -330,7 +330,8 @@ confc_t confc_from_ini(const ini_t *file);
 
 /* 把共用的树写成 TOML / YAML / JSON。目标格式表达不了的节点直接跳过并记一条日志：
    TOML 没有 null，YAML / JSON 没有日期时间，JSON 还写不了 inf / nan。
-   TOML 的文档根必须是表；fp / doc 为 NULL 或根为空时什么都不写 */
+   TOML 的文档根必须是表，构造表头路径时分配失败会跳过该子表或数组表。
+   fp / doc 为 NULL 或根为空时什么都不写 */
 void confc_write_toml(FILE *fp,confc_t *doc);
 void confc_write_yaml(FILE *fp,confc_t *doc);
 void confc_write_json(FILE *fp,confc_t *doc);
@@ -361,6 +362,7 @@ typedef confc_t toml_t;
 #define TOML_TABLE CONFC_TABLE
 #define TOML_ARRAY_OF_TABLES CONFC_ARRAY_OF_TABLES
 
+/* 内联表插入键值时分配失败，整张内联表作废。 */
 toml_t toml_load(const char *filename);
 toml_t toml_load_from_memory(const char *file);
 void toml_write(FILE *fp,confc_t *doc);
@@ -2668,28 +2670,23 @@ static confc_table_t *toml_new_table(void){
 
 /* 二分查找键等于 seg[0..len) 的 pair（seg 不必以 '\0' 结尾） */
 
-/* 从 table 沿 seg 往下走一层：子表不存在且 create!=0 时新建；
+/* 从 table 沿 seg 往下走一层：子表不存在时新建；
    子是数组表时取最后一个元素（[a.b] 跟在 [[a]] 后面的语义）。
    走不下去（被非表值占住、OOM 等）返回 NULL */
-static confc_table_t *toml_descend(confc_table_t *table,const char *seg,int create){
+static confc_table_t *toml_descend(confc_table_t *table,const char *seg){
     if(table==NULL){
         return NULL;
     }
     confc_type_t *v=confc_table_get(table,seg,strlen(seg));
     if(v==NULL){
-        if(!create){
-            return NULL;
-        }
         confc_table_t *sub=toml_new_table();
         if(sub==NULL){
             return NULL;
         }
-        confc_add_pair(table,seg,(confc_type_t *)sub);
-        /* 加入失败（OOM）时 sub 已被 confc_add_pair 释放 */
-        v=confc_table_get(table,seg,strlen(seg));
-        if(v!=(confc_type_t *)sub){
+        if(confc_add_pair(table,seg,(confc_type_t *)sub)!=0){
             return NULL;
         }
+        return sub;
     }
     if(*v==CONFC_TABLE){
         return (confc_table_t *)v;
@@ -2708,66 +2705,77 @@ static confc_table_t *toml_descend(confc_table_t *table,const char *seg,int crea
     return NULL;
 }
 
-/* 解析一个键/表名段：裸段或带引号的段（引号里的 '.' 属于段本身）。
-   成功时 *out 是 malloc 的段字符串（调用者 free），返回 0；失败返回 1 */
-static int toml_parse_segment(const char *file,size_t *i,char **out){
-#define i (*i)
-
-    if(file[i]=='\"'||file[i]=='\''){
-        size_t used=0;
-        confc_type_t *s=toml_parse_string(&file[i],&used);
-        i+=used;
+/* 引号内的点属于段名；裸段可直接从输入复制。 */
+static char *toml_parse_segment(const char *file,size_t *i){
+    if(file[*i]=='"'||file[*i]=='\''){
+        confc_string_t *s=(confc_string_t *)toml_parse_string(file,i);
         if(s==NULL){
-            return 1;
+            return NULL;
         }
-        *out=((confc_string_t *)s)->str;
+        char *seg=s->str;
         free(s);
-        return 0;
+        return seg;
     }
 
-    da_str seg;
-    da_init(&seg);
-    int failed=0;
-    const char *start=&file[i];
-    while(file[i]!='\0'&&file[i]!='.'&&file[i]!=']'&&file[i]!='='&&
-        file[i]!=' '&&file[i]!='\t'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='#'){
-        i++;
+    const char *start=file+*i;
+    size_t len=strcspn(start,".]= \t\r\n#");
+    *i+=len;
+    if(len==0){
+        return NULL;
     }
-    failed|=da_add_range(sizeof(char),&seg,start,(size_t)(&file[i]-start));
-    if(seg.size==0||failed){
-        da_clear(&seg);
-        return 1;
-    }
-    /* 结尾的 '\0' 也按范围追加，和上面走同一条扩容路径 */
-    failed|=da_add_range(sizeof(char),&seg,"",1);
-    if(failed||seg.arr==NULL){
-        da_clear(&seg);
-        return 1;
-    }
-    *out=seg.arr;
-    return 0;
-
-#undef i
+    char *seg;
+    CONFC_MALLOC(seg,len+1,return NULL);
+    memcpy(seg,start,len);
+    seg[len]='\0';
+    return seg;
 }
 
-static void toml_skip_inline_space(const char *file,size_t *i){
-    while(file[*i]==' '||file[*i]=='\t'||file[*i]=='\r'||file[*i]=='\n'){
+typedef darray_t(char *) toml_segments_t;
+
+/* 内联表允许点号两侧换行，普通键和表头只允许空格和制表符。 */
+static int toml_parse_key(const char *file,size_t *i,toml_segments_t *segs,int multiline){
+    const char *space=multiline?" \t\r\n":" \t";
+    for(;;){
+        *i+=strspn(file+*i,space);
+        char *seg=toml_parse_segment(file,i);
+        if(seg==NULL){
+            return 1;
+        }
+        if(da_add(sizeof(char *),segs,&seg)!=0){
+            confc_log_err("toml_parse_key: out of memory\n");
+            free(seg);
+            return 1;
+        }
+        *i+=strspn(file+*i,space);
+        if(file[*i]!='.'){
+            return 0;
+        }
         (*i)++;
     }
 }
 
-/* 把内联表的值接到 dotted key 的最后一段；失败时连值一起释放 */
-static int toml_add_inline_value(confc_table_t *table,char **segs,size_t size,confc_type_t *value){
-    confc_table_t *target=table;
-    for(size_t k=0;k+1<size;k++){
-        target=toml_descend(target,segs[k],1);
-        if(target==NULL){
-            confc_free_value(value);
-            return 1;
-        }
+static void toml_free_segments(toml_segments_t *segs){
+    for(size_t k=0;k<segs->size;k++){
+        free(segs->arr[k]);
     }
-    confc_add_pair(target,segs[size-1],value);   /* 失败时也会释放 value */
-    return 0;
+    da_clear(segs);
+}
+
+static confc_table_t *toml_key_parent(confc_table_t *table,const toml_segments_t *segs){
+    for(size_t k=0;table!=NULL&&k+1<segs->size;k++){
+        table=toml_descend(table,segs->arr[k]);
+    }
+    return table;
+}
+
+/* 值的所有权在成功和失败时都由本函数接管。 */
+static int toml_set_value(confc_table_t *table,const toml_segments_t *segs,confc_type_t *value){
+    table=toml_key_parent(table,segs);
+    if(table==NULL){
+        confc_free_value(value);
+        return 1;
+    }
+    return confc_add_pair(table,segs->arr[segs->size-1],value);
 }
 
 /* 解析内联表 { key = value,... }；键支持 dotted key，值递归交给 toml_parse_value */
@@ -2780,73 +2788,30 @@ static confc_type_t *toml_parse_inline_table(const char *file,size_t *i){
     i++;
 
     for(;;){
-        toml_skip_inline_space(file,&i);
+        i+=strspn(file+i," \t\r\n");
         if(file[i]=='}'){
             i++;
             return (confc_type_t *)table;
         }
 
-        darray_t(char *) segs;
+        toml_segments_t segs;
         da_init(&segs);
-        int failed=0;
-        for(;;){
-            toml_skip_inline_space(file,&i);
-            char *seg=NULL;
-            if(toml_parse_segment(file,&i,&seg)!=0){
-                failed=1;
-                break;
-            }
-            if(da_add(sizeof(char *),&segs,&seg)!=0){
-                free(seg);
-                failed=1;
-                break;
-            }
-            toml_skip_inline_space(file,&i);
-            if(file[i]!='.'){
-                break;
-            }
+        int failed=toml_parse_key(file,&i,&segs,1);
+        if(!failed&&file[i]=='='){
             i++;
-        }
-        if(segs.size==0){
+            i+=strspn(file+i," \t\r\n");
+            confc_type_t *value=toml_parse_value(file,&i);
+            failed=value==NULL||toml_set_value(table,&segs,value);
+        }else{
             failed=1;
         }
-
-        if(!failed){
-            toml_skip_inline_space(file,&i);
-            if(file[i]!='='){
-                failed=1;
-            }else{
-                i++;
-            }
-        }
-
-        confc_type_t *value=NULL;
-        if(!failed){
-            toml_skip_inline_space(file,&i);
-            value=toml_parse_value(file,&i);
-            if(value==NULL){
-                failed=1;
-            }
-        }
-
-        if(!failed){
-            failed=toml_add_inline_value(table,segs.arr,segs.size,value);
-            value=NULL;   /* 所有权已交给表（失败时也会被释放） */
-        }
-
-        if(value!=NULL){
-            confc_free_value(value);
-        }
-        for(size_t k=0;k<segs.size;k++){
-            free(segs.arr[k]);
-        }
-        da_clear(&segs);
+        toml_free_segments(&segs);
         if(failed){
             confc_free_value((confc_type_t *)table);
             return NULL;
         }
 
-        toml_skip_inline_space(file,&i);
+        i+=strspn(file+i," \t\r\n");
         if(file[i]==','){
             i++;
             continue;
@@ -2927,19 +2892,13 @@ static confc_table_t *toml_open_table(confc_table_t *cur,char *last,confc_type_t
     return NULL;
 }
 
-static confc_table_t *toml_header_target(confc_table_t *ret,char **segs,size_t size,int aot){
-    confc_table_t *cur=ret;
-    for(size_t k=0;k+1<size;k++){
-        cur=toml_descend(cur,segs[k],1);
-        if(cur==NULL){
-            break;
-        }
-    }
+static confc_table_t *toml_header_target(confc_table_t *root,const toml_segments_t *segs,int aot){
+    confc_table_t *cur=toml_key_parent(root,segs);
     if(cur==NULL){
         return NULL;
     }
 
-    char *last=segs[size-1];
+    char *last=segs->arr[segs->size-1];
     confc_type_t *exist=confc_table_get(cur,last,strlen(last));
     if(aot){
         return toml_append_array_table(cur,last,exist);
@@ -2948,61 +2907,21 @@ static confc_table_t *toml_header_target(confc_table_t *ret,char **segs,size_t s
 }
 
 static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int *now_detached,const char *file,size_t *i){
-#define i (*i)
+    *i+=strspn(file+*i," \t\r\n");
+    if(file[*i]=='#'||file[*i]=='\0'){
+        *i+=strcspn(file+*i,"\n");
+        return;
+    }
 
-    /* 键/表名的各个段（malloc 的字符串），'.' 分隔；引号段里的 '.' 属于段本身 */
-    darray_t(char *) segs;
+    int header=file[*i]=='[';
+    int aot=header&&file[*i+1]=='[';
+    if(header){
+        *i+=aot?2:1;
+    }
+    toml_segments_t segs;
     da_init(&segs);
-    confc_type_t *v=NULL;
-
-    /* 跳过空白 */
-    while(file[i]==' '||file[i]=='\t'||file[i]=='\r'||file[i]=='\n'){
-        i++;
-    }
-
-    /* 空行 / 注释 */
-    if(file[i]=='#'||file[i]=='\0'){
-        while(file[i]!='\0'&&file[i]!='\n'){
-            i++;
-        }
-        goto L_DONE;
-    }
-
-    /* 表头：[a.b] 或 [[a.b]]，逐段在树里建/找嵌套的子表 */
-    if(file[i]=='['){
-        int aot=(file[i+1]=='[');
-        i+=aot?2:1;
-
-        int bad=0;
-        for(;;){
-            while(file[i]==' '||file[i]=='\t'){
-                i++;
-            }
-            char *seg=NULL;
-            if(toml_parse_segment(file,&i,&seg)!=0){
-                bad=1;
-                break;
-            }
-            if(da_add(sizeof(char *),&segs,&seg)!=0){
-                free(seg);
-                bad=1;
-                break;
-            }
-            while(file[i]==' '||file[i]=='\t'){
-                i++;
-            }
-            if(file[i]!='.'){
-                break;
-            }
-            i++;
-        }
-        if(!bad){
-            bad=toml_parse_header_end(file,&i,aot);
-        }
-        while(file[i]!='\0'&&file[i]!='\n'){
-            i++;
-        }
-
+    int bad=toml_parse_key(file,i,&segs,0);
+    if(header){
         /* 释放上一个没接进树的临时表 */
         if(*now_detached){
             confc_free_value((confc_type_t *)*now_table);
@@ -3011,8 +2930,8 @@ static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int
         }
 
         confc_table_t *target=NULL;
-        if(!bad&&segs.size>0){
-            target=toml_header_target(ret,segs.arr,segs.size,aot);
+        if(!bad&&toml_parse_header_end(file,i,aot)==0){
+            target=toml_header_target(ret,&segs,aot);
         }else{
             confc_log_err("toml_parse_per_pair: bad table header\n");
         }
@@ -3025,83 +2944,17 @@ static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int
             *now_table=target;
             *now_detached=0;
         }
-        goto L_DONE;
-    }
-
-    /* 键：可以是 a.b.c 这样的多段，每段可带引号 */
-    for(;;){
-        while(file[i]==' '||file[i]=='\t'){
-            i++;
-        }
-        char *seg=NULL;
-        if(toml_parse_segment(file,&i,&seg)!=0){
-            while(file[i]!='\0'&&file[i]!='\n'){
-                i++;
-            }
-            goto L_DONE;
-        }
-        if(da_add(sizeof(char *),&segs,&seg)!=0){
-            free(seg);
-            while(file[i]!='\0'&&file[i]!='\n'){
-                i++;
-            }
-            goto L_DONE;
-        }
-        while(file[i]==' '||file[i]=='\t'){
-            i++;
-        }
-        if(file[i]!='.'){
-            break;
-        }
-        i++;
-    }
-
-    if(file[i]!='='){
-        /* 不是 key = value，丢掉这一行 */
-        while(file[i]!='\0'&&file[i]!='\n'){
-            i++;
-        }
-        goto L_DONE;
-    }
-    i++;
-
-    while(file[i]==' '||file[i]=='\t'){
-        i++;
-    }
-
-    /* 值：交给 toml_parse_value 统一解析 */
-    v=toml_parse_value(file,&i);
-
-    /* 这一行剩下的东西（注释等）跳过 */
-    while(file[i]!='\0'&&file[i]!='\n'){
-        i++;
-    }
-
-    if(v!=NULL&&*now_table!=NULL&&segs.size>0){
-        /* dotted key：中间各段在当前表里逐层建/找子表，最后一段是键 */
-        confc_table_t *target=*now_table;
-        for(size_t k=0;k+1<segs.size;k++){
-            target=toml_descend(target,segs.arr[k],1);
-            if(target==NULL){
-                break;
-            }
-        }
-        if(target!=NULL){
-            confc_add_pair(target,segs.arr[segs.size-1],v);
-            v=NULL;   /* 所有权已交给表（失败时也会被释放） */
+    }else if(!bad&&file[*i]=='='){
+        (*i)++;
+        *i+=strspn(file+*i," \t");
+        confc_type_t *value=toml_parse_value(file,i);
+        if(value!=NULL){
+            toml_set_value(*now_table,&segs,value);
         }
     }
 
-L_DONE:
-    if(v!=NULL){
-        confc_free_value(v);
-    }
-    for(size_t k=0;k<segs.size;k++){
-        free(segs.arr[k]);
-    }
-    da_clear(&segs);
-
-#undef i
+    *i+=strcspn(file+*i,"\n");
+    toml_free_segments(&segs);
 }
 
 toml_t toml_load_from_memory(const char *file){
@@ -5063,13 +4916,21 @@ static void confc_write_float(confc_out_t *out,double v,int yaml_style){
     }
 }
 
-/* TOML 基本字符串的转义结果追加到 out（不含两端引号）：键名和值共用这一份 */
-static void confc_toml_escape(da_str *out,const char *s){
-    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
-        unsigned char c=*p;
+typedef enum {
+    CONFC_QUOTE_TOML,
+    CONFC_QUOTE_YAML,
+    CONFC_QUOTE_JSON
+}confc_quote_style_t;
+
+/* YAML 另有 \a、\v 和 \xNN；DEL 在 JSON 中可以原样写出。 */
+static void confc_write_string(confc_out_t *out,const char *s,confc_quote_style_t style){
+    confc_out_char(out,'"');
+    const char *start=s;
+    for(;*s!='\0';s++){
+        unsigned char c=(unsigned char)*s;
         const char *esc=NULL;
         switch(c){
-        case '\"':
+        case '"':
             esc="\\\"";
             break;
         case '\\':
@@ -5090,31 +4951,32 @@ static void confc_toml_escape(da_str *out,const char *s){
         case '\r':
             esc="\\r";
             break;
+        case '\a':
+            esc=style==CONFC_QUOTE_YAML?"\\a":NULL;
+            break;
+        case '\v':
+            esc=style==CONFC_QUOTE_YAML?"\\v":NULL;
+            break;
         default:
+            if(c>=0x20&&(c!=0x7f||style==CONFC_QUOTE_JSON)){
+                continue;
+            }
             break;
         }
-        if(esc!=NULL){
-            da_add_range(sizeof(char),out,esc,strlen(esc));
-        }else if(c<0x20||c==0x7f){
-            char buf[8];
-            snprintf(buf,sizeof(buf),"\\u%04X",(unsigned)c);
-            da_add_range(sizeof(char),out,buf,strlen(buf));
-        }else{
-            da_add(sizeof(char),out,&c);
+        if(s!=start){
+            confc_out_write(out,start,(size_t)(s-start));
         }
+        if(esc!=NULL){
+            confc_out_str(out,esc);
+        }else{
+            confc_out_fmt(out,style==CONFC_QUOTE_YAML?"\\x%02X":"\\u%04X",(unsigned)c);
+        }
+        start=s+1;
     }
-}
-
-static void confc_toml_string(confc_out_t *out,const char *s){
-    da_str text;
-    da_init(&text);
-    confc_toml_escape(&text,s);
-    confc_out_char(out,'\"');
-    if(text.size>0){
-        confc_out_write(out,text.arr,text.size);
+    if(s!=start){
+        confc_out_write(out,start,(size_t)(s-start));
     }
-    confc_out_char(out,'\"');
-    da_clear(&text);
+    confc_out_char(out,'"');
 }
 
 /* 只含字母数字和 _ - 的键名可以裸写，其余（空串、带点、带引号、非 ASCII）要包起来 */
@@ -5135,22 +4997,18 @@ static void confc_toml_key(confc_out_t *out,const char *key){
     if(confc_toml_bare(key)){
         confc_out_str(out,key);
     }else{
-        confc_toml_string(out,key);
+        confc_write_string(out,key,CONFC_QUOTE_TOML);
     }
 }
 
 /* 表头路径：不带结尾 '\0'，输出时按长度写，回退上一层只要把 size 改回去 */
-static void confc_toml_path(da_str *path,const char *key){
+static int confc_toml_path(da_str *path,const char *key){
+    confc_out_t out={NULL,path,0};
     if(path->size>0){
-        da_add(sizeof(char),path,".");
+        confc_out_char(&out,'.');
     }
-    if(confc_toml_bare(key)){
-        da_add_range(sizeof(char),path,key,strlen(key));
-    }else{
-        da_add(sizeof(char),path,"\"");
-        confc_toml_escape(path,key);
-        da_add(sizeof(char),path,"\"");
-    }
+    confc_toml_key(&out,key);
+    return out.failed;
 }
 
 static void confc_toml_header(confc_out_t *out,da_str *path,int aot){
@@ -5231,7 +5089,7 @@ static void confc_toml_array(confc_out_t *out,confc_array_t *arr){
 static void confc_toml_value(confc_out_t *out,confc_type_t *v){
     switch(*v){
     case CONFC_STRING:
-        confc_toml_string(out,((confc_string_t *)v)->str);
+        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_TOML);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
@@ -5288,21 +5146,19 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
     }
     for(size_t i=0;i<t->size;i++){
         confc_type_t *v=t->pairs[i].value;
-        if(v==NULL){
+        if(v==NULL||(*v!=CONFC_TABLE&&*v!=CONFC_ARRAY_OF_TABLES)){
             continue;
         }
-        if(*v==CONFC_TABLE){
-            size_t save=path->size;
-            confc_toml_path(path,t->pairs[i].key);
+        size_t save=path->size;
+        if(confc_toml_path(path,t->pairs[i].key)!=0){
+            confc_log_err("confc_write_toml: out of memory building table path\n");
+        }else if(*v==CONFC_TABLE){
             confc_toml_header(out,path,0);
             confc_toml_table(out,(confc_table_t *)v,path);
-            path->size=save;
-        }else if(*v==CONFC_ARRAY_OF_TABLES){
-            size_t save=path->size;
-            confc_toml_path(path,t->pairs[i].key);
+        }else{
             confc_toml_aot(out,(confc_array_t *)v,path);
-            path->size=save;
         }
+        path->size=save;
     }
 }
 
@@ -5328,54 +5184,6 @@ static void confc_yaml_indent(confc_out_t *out,int indent){
     }
 }
 
-/* 一律用双引号包起来：裸标量会被当成数字 / 布尔 / null，或者被 ':' '#' 之类截断 */
-static void confc_yaml_string(confc_out_t *out,const char *s){
-    confc_out_char(out,'\"');
-    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
-        unsigned char c=*p;
-        const char *esc=NULL;
-        switch(c){
-        case '\"':
-            esc="\\\"";
-            break;
-        case '\\':
-            esc="\\\\";
-            break;
-        case '\b':
-            esc="\\b";
-            break;
-        case '\t':
-            esc="\\t";
-            break;
-        case '\n':
-            esc="\\n";
-            break;
-        case '\f':
-            esc="\\f";
-            break;
-        case '\r':
-            esc="\\r";
-            break;
-        case '\a':
-            esc="\\a";
-            break;
-        case '\v':
-            esc="\\v";
-            break;
-        default:
-            break;
-        }
-        if(esc!=NULL){
-            confc_out_str(out,esc);
-        }else if(c<0x20||c==0x7f){
-            confc_out_fmt(out,"\\x%02X",(unsigned)c);
-        }else{
-            confc_out_char(out,c);
-        }
-    }
-    confc_out_char(out,'\"');
-}
-
 /* 这套 YAML 表示里没有日期时间（解析时也不会产生），写不出去 */
 static int confc_yaml_ok(confc_type_t *v){
     if(v==NULL){
@@ -5395,7 +5203,7 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
         confc_out_str(out,"null");
         break;
     case CONFC_STRING:
-        confc_yaml_string(out,((confc_string_t *)v)->str);
+        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_YAML);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
@@ -5442,7 +5250,7 @@ static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent){
             continue;
         }
         confc_yaml_indent(out,indent);
-        confc_yaml_string(out,t->pairs[i].key);
+        confc_write_string(out,t->pairs[i].key,CONFC_QUOTE_YAML);
         confc_out_char(out,':');
         confc_yaml_value(out,v,indent);
     }
@@ -5487,48 +5295,6 @@ void confc_write_yaml(FILE *fp,confc_t *doc){
         confc_yaml_inline(&out,root);
         confc_out_char(&out,'\n');
     }
-}
-
-/* JSON 只认 \" \\ \b \f \n \r \t，其余控制字符一律 \u00XX；没有 \a \v \xNN */
-static void confc_json_string(confc_out_t *out,const char *s){
-    confc_out_char(out,'\"');
-    for(const unsigned char *p=(const unsigned char *)s;*p!='\0';p++){
-        unsigned char c=*p;
-        const char *esc=NULL;
-        switch(c){
-        case '\"':
-            esc="\\\"";
-            break;
-        case '\\':
-            esc="\\\\";
-            break;
-        case '\b':
-            esc="\\b";
-            break;
-        case '\t':
-            esc="\\t";
-            break;
-        case '\n':
-            esc="\\n";
-            break;
-        case '\f':
-            esc="\\f";
-            break;
-        case '\r':
-            esc="\\r";
-            break;
-        default:
-            break;
-        }
-        if(esc!=NULL){
-            confc_out_str(out,esc);
-        }else if(c<0x20){
-            confc_out_fmt(out,"\\u%04X",(unsigned)c);
-        }else{
-            confc_out_char(out,c);
-        }
-    }
-    confc_out_char(out,'\"');
 }
 
 /* JSON 没有日期时间，也写不了 inf / nan */
@@ -5579,7 +5345,7 @@ static void confc_json_object(confc_out_t *out,confc_table_t *t){
             confc_out_char(out,',');
         }
         any=1;
-        confc_json_string(out,t->pairs[i].key);
+        confc_write_string(out,t->pairs[i].key,CONFC_QUOTE_JSON);
         confc_out_char(out,':');
         confc_json_value(out,v);
     }
@@ -5592,7 +5358,7 @@ static void confc_json_value(confc_out_t *out,confc_type_t *v){
         confc_out_str(out,"null");
         break;
     case CONFC_STRING:
-        confc_json_string(out,((confc_string_t *)v)->str);
+        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_JSON);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
