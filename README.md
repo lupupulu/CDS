@@ -28,6 +28,15 @@
    - `rbtree_find` 和 `rbtree_at` 返回节点里那份键值对的地址（归树所有，不要free）；`rbtree_size` 是节点总数，`rbtree_at(t,i)` 按比较函数的顺序取第i个（从0起）
    - 已知限制：键值负载按`size_t`对齐（64位下是8字节），对齐要求更高的类型不要直接当键值；没有迭代器，按名次取用`rbtree_at`
 
+## HTML 解析
+
+在一个 `.c` 文件中定义 `MARKUPLANG_IMPLEMENTATION` 后包含 `markuplang.h`，其他调用文件直接包含头文件。
+
+- `html_load(filename)` 从文件读取，`html_load_from(text)` 从以 `\0` 结尾的字符串读取。成功时返回 `html_t *`，由调用方用 `html_unload` 释放。空输入返回空树。读取失败、语法错误或内存分配失败时返回 `NULL`。可定义 `MARKUPLANG_DEBUG_OUTPUT` 查看错误日志。
+- `html_t.elements` 按源文件顺序保存根节点。`HTML_ELEMENTS` 节点用 `tag` 保存标签名、用 `attr` 和 `size` 保存属性、用 `content` 和 `content_size` 保存子节点。`HTML_STRING` 节点用 `text` 保存文本，保留空白。标签名和属性名中的 ASCII 大写字母会转成小写。重复属性保留首项，省略值时属性的 `content` 为 `NULL`，显式空值为 `""`。
+- 支持单双引号和无引号属性值、空元素及 `/>`、注释和 DOCTYPE。注释和 DOCTYPE 在解析时跳过。`script`、`style` 等元素的正文保留原文，`title`、`textarea` 的正文仍解码字符引用。文本和属性支持带分号的十进制、十六进制字符引用，以及 `amp`、`lt`、`gt`、`quot`、`apos`、`nbsp`、`copy`、`reg`、`trade`、`ndash`、`mdash`、`hellip`。其余引用原样保留。
+- 解析按标签嵌套构建树，最多嵌套 256 层。支持段落、列表项和定义列表项（`p`、`li`、`dt`、`dd`）的常见隐式闭合。带引号的属性值后允许紧接下一个属性，空元素的多余结束标签会被忽略。`<button/>` 按按钮开始标签处理，按钮文字保留到 `</button>`。其余元素仍按显式嵌套解析，尚未实现完整浏览器纠错规则和 SVG/MathML 命名空间。文件按字节读取，支持 UTF-8 BOM，且不做编码转换。
+
 ## 安装及使用
 
 首先，确保电脑上有可用的git和可以连接至[github](https://github.com)的网络
