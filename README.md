@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source srcset="assets/cds.svg" type="image/svg+xml">
+    <img src="assets/cds.png" alt="CDS 项目图标" width="140" height="140">
+  </picture>
+</p>
+
 # CDS
 
 这是一个小型的C语言工具库，采用C99标准

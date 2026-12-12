@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">CDS · C99 工具库</title>
+  <defs>
+    <linearGradient id="tile" x2=".35" y2="1">
+      <stop stop-color="#203552"/>
+      <stop offset="1" stop-color="#0b152c"/>
+    </linearGradient>
+    <linearGradient id="face" x2="1" y2=".7">
+      <stop stop-color="#afffec"/>
+      <stop offset="1" stop-color="#35e2cc"/>
+    </linearGradient>
+    <path id="layer" d="M214 75l-37 22a52 52 0 1 0 0 48l37 22a95 95 0 1 1 0-92Z"/>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="url(#tile)"/>
+  <g transform="translate(3 7) scale(1 .84)">
+    <use href="#layer" y="46" fill="#16789e"/>
+    <use href="#layer" y="23" fill="#14b6ba"/>
+    <use href="#layer" fill="url(#face)"/>
+    <g transform="translate(-19 -6)">
+      <path fill="#ffb454" d="M145 121l29-20 29 20-29 20z"/>
+      <path fill="#ec7337" d="M145 121l29 20v21l-29-20z"/>
+      <path fill="#ff953e" d="M174 141l29-20v21l-29 20z"/>
+    </g>
+  </g>
+</svg>
