@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""把 Doxygen XML 整理成“一个头文件一页”的 HTML，并写出 CHM 工程文件。
+"""把 Doxygen XML 整理成“每个符号一页”的 HTML，并写出 CHM 工程文件。
 
 用法：
     gen_docs.py --xml build/docgen/xml --out docs --notes tools/docgen/notes.toml \
-        confc.h darray.h input.h rbtree.h
+        confc.h darray.h input.h rbtree.h markuplang.h
 
 输出：
-    <out>/html/index.html        概览
-    <out>/html/<header>.html     每个 .h 一个页面（函数、结构体、枚举、宏都在里面）
+    <out>/html/index.html              总览
+    <out>/html/<header>.html           头文件总览（分类默认页）
+    <out>/html/<header>/group-*.html   分组页
+    <out>/html/<header>/<symbol>.html  每个函数 / 结构体 / 枚举 / typedef / 宏一页
     <out>/html/style.css
-    <out>/cds.hhp                仅 chmcmd 使用
-    <out>/toc.hhc                仅 chmcmd 使用
-    <out>/cds.hhk                仅 chmcmd 使用（关键字索引）
+    <out>/cds.hhp                      仅 chmcmd 使用
+    <out>/toc.hhc                      仅 chmcmd 使用
+    <out>/cds.hhk                      仅 chmcmd 使用（关键字索引）
 
 Doxygen 只负责解析源码和注释；页面结构、分组和样式都在这里控制。
 """
@@ -19,6 +21,7 @@ Doxygen 只负责解析源码和注释；页面结构、分组和样式都在这
 import argparse
 import html
 import re
+import shutil
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
@@ -57,6 +60,11 @@ PAGES = [
         "key": "markuplang",
         "file": "markuplang.h",
         "groups": [("api", "", ("html_", "HTML_"))],
+    },
+    {
+        "key": "qjson",
+        "file": "qjson.h",
+        "groups": [("api", "", ("qjson_",))],
     },
 ]
 
@@ -469,8 +477,66 @@ def assign_group(name, groups):
     return groups[0][0]
 
 
+def member_line(member):
+    location = member.find("location")
+    if location is None:
+        return 0
+    return int(location.get("declline") or location.get("line") or 0)
+
+
+def implementation_start(source_lines):
+    for index, line in enumerate(source_lines, 1):
+        if re.match(r"\s*#ifdef\s+\w+_IMPLEMENTATION\b", line):
+            return index
+    return 1 << 60
+
+
+
+def source_defines(source_lines, impl_line, header_name):
+    """Doxygen 不预处理时不提取 #define，直接从公开段扫描。"""
+    guard = header_name.upper().replace(".", "_")
+    defines = []
+    seen = set()
+    index = 0
+    while index < impl_line - 1 and index < len(source_lines):
+        line = source_lines[index]
+        match = re.match(
+            r"\s*#\s*define\s+([A-Za-z_]\w*)(\([^)]*\))?(.*)$", line)
+        if match is None:
+            index += 1
+            continue
+        name = match.group(1)
+        if name == guard:
+            index += 1
+            continue
+        start = index
+        block = [line.rstrip()]
+        while block[-1].endswith("\\") and index + 1 < impl_line - 1:
+            index += 1
+            block.append(source_lines[index].rstrip())
+        if len(block) == 1:
+            decl = block[0].strip()
+        else:
+            decl = "\n".join([block[0].strip()] + block[1:])
+        if name in seen:
+            for entry in defines:
+                if entry["name"] == name and decl not in entry["decl"]:
+                    entry["decl"] += "\n" + decl
+            index += 1
+            continue
+        defines.append({
+            "kind": "define",
+            "name": name,
+            "line": start + 1,
+            "decl": decl,
+        })
+        seen.add(name)
+        index += 1
+    return defines
+
 def collect_page(xml_dir, file_refid, page, notes, header_path):
     source_lines = header_path.read_text(encoding="utf-8").splitlines()
+    impl_line = implementation_start(source_lines)
     file_cd = load_compound(xml_dir, file_refid)
 
     struct_names = set()
@@ -478,11 +544,13 @@ def collect_page(xml_dir, file_refid, page, notes, header_path):
     for refid in [el.get("refid") for el in file_cd.findall("innerclass")]:
         compound = load_compound(xml_dir, refid)
         name = element_text(compound.find("compoundname"))
-        if not name or "::" in name:
+        if not name or "::" in name or name in struct_names:
             continue
-        struct_names.add(name)
         location = compound.find("location")
         line = int(location.get("line")) if location is not None else 0
+        if line and line >= impl_line:
+            continue
+        struct_names.add(name)
         structs.append({
             "kind": "struct",
             "name": name,
@@ -493,16 +561,20 @@ def collect_page(xml_dir, file_refid, page, notes, header_path):
 
     enums = []
     typedefs = []
-    defines = []
     functions = []
+    seen = {"enum": set(), "typedef": set(), "function": set()}
 
     for section in file_cd.findall("sectiondef"):
-        kind = section.get("kind")
         for member in section.findall("memberdef"):
             member_kind = member.get("kind")
             name = element_text(member.find("name"))
-            location = member.find("location")
-            line = int(location.get("line")) if location is not None else 0
+            line = member_line(member)
+            if line and line >= impl_line:
+                continue
+            if member_kind in seen:
+                if name in seen[member_kind]:
+                    continue
+                seen[member_kind].add(name)
 
             if member_kind == "enum":
                 values = []
@@ -528,14 +600,6 @@ def collect_page(xml_dir, file_refid, page, notes, header_path):
                     "decl": typedef_declaration(member),
                 })
 
-            elif member_kind == "define":
-                defines.append({
-                    "kind": "define",
-                    "name": name,
-                    "line": line,
-                    "decl": macro_declaration(member),
-                })
-
             elif member_kind == "function":
                 functions.append({
                     "kind": "function",
@@ -544,6 +608,8 @@ def collect_page(xml_dir, file_refid, page, notes, header_path):
                     "member": member,
                     "signature": function_signature(member),
                 })
+
+    defines = source_defines(source_lines, impl_line, page["file"])
 
     types = structs + enums + typedefs
     types.sort(key=lambda item: item["line"])
@@ -832,129 +898,512 @@ def topbar(current_key, pages):
     )
 
 
-def render_type_card(item, notes):
-    name = item["name"]
+GROUP_TOC_LABELS = {
+    "util": "Utilities",
+    "ini": "INI",
+    "toml": "TOML",
+    "yaml": "YAML",
+    "json": "JSON",
+}
+
+PAGE_CSS = """\
+body {
+    margin: 0 auto;
+    padding: 14px 24px 40px;
+    max-width: 1040px;
+    background: #ffffff;
+    color: #1f2933;
+    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", Simsun, Arial, sans-serif;
+    font-size: 15px;
+    line-height: 1.7;
+}
+a { color: #0b63a8; text-decoration: none; }
+a:hover { color: #0000cc; text-decoration: underline; }
+h1 {
+    margin: 8px 0 4px;
+    color: #102a43;
+    font-size: 26px;
+}
+h2 {
+    margin: 24px 0 8px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #d9e2ec;
+    color: #102a43;
+    font-size: 18px;
+}
+h3 {
+    margin: 14px 0 3px;
+    color: #243b53;
+    font-size: 15px;
+}
+p { margin: 6px 0; }
+ul, ol { margin: 6px 0 6px 22px; padding: 0; }
+li { margin: 2px 0; }
+.breadcrumb {
+    margin-bottom: 4px;
+    color: #829ab1;
+    font-size: 13px;
+}
+.meta {
+    margin: 0 0 12px;
+    color: #627d98;
+    font-size: 13px;
+}
+.kind {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 6px;
+    background: #e4eaf1;
+    color: #486581;
+    font-size: 12px;
+    line-height: 20px;
+}
+.count {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 7px;
+    background: #e4eaf1;
+    color: #486581;
+    font-size: 12px;
+    font-weight: normal;
+    line-height: 20px;
+}
+pre {
+    margin: 10px 0;
+    padding: 10px 12px;
+    background: #eef4fa;
+    border-left: 4px solid #0b63a8;
+    overflow: auto;
+}
+pre code {
+    display: block;
+    padding: 0;
+    background: none;
+    color: #243b53;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+}
+code {
+    padding: 0 3px;
+    background: #f1f4f8;
+    color: #243b53;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 13px;
+}
+table {
+    width: 100%;
+    margin: 8px 0;
+    border-collapse: collapse;
+}
+th, td {
+    border: 1px solid #d9e2ec;
+    padding: 5px 8px;
+    text-align: left;
+    vertical-align: top;
+}
+th {
+    background: #eef2f7;
+    color: #52606d;
+    font-size: 13px;
+}
+.symbol-table td:first-child {
+    white-space: nowrap;
+    font-family: Consolas, "Courier New", monospace;
+}
+.member-type {
+    margin: 0 0 4px;
+    color: #627d98;
+}
+.member-type code { background: none; padding: 0; }
+.ret, .note {
+    margin: 10px 0;
+    padding: 7px 12px;
+    border-left: 3px solid #2f80c8;
+    background: #f0f7ff;
+}
+.note {
+    border-left-color: #d9a300;
+    background: #fff8e6;
+}
+.ret .label, .note .label {
+    margin-right: 6px;
+    font-weight: 600;
+    color: #1d5f99;
+}
+.note .label { color: #8a6400; }
+.footer {
+    margin-top: 30px;
+    padding-top: 8px;
+    border-top: 1px solid #e4e9f0;
+    color: #829ab1;
+    font-size: 13px;
+}
+.tips {
+    margin: 8px 0 0;
+    padding-left: 20px;
+    color: #3e4c59;
+}
+.tips li { margin: 3px 0; }
+.pagehead { margin-bottom: 12px; }
+.subtitle {
+    margin: 0 0 8px;
+    color: #52606d;
+    font-size: 16px;
+}
+.lead { margin: 0 0 8px; }
+.muted { color: #829ab1; }
+.dir {
+    margin-left: 3px;
+    color: #829ab1;
+    font-size: 12px;
+}
+"""
+
+
+def plain_text(value):
+    """把一小段说明 HTML 变成表格里可用的纯文本。"""
+    return one_line(html.unescape(re.sub(r"<[^>]+>", " ", value or "")))
+
+
+def as_paragraph(text):
+    text = (text or "").strip()
+    if not text:
+        return ""
+    if text.startswith(("<p", "<div", "<ul", "<ol", "<table", "<pre")):
+        return text
+    return "<p>%s</p>" % text
+
+
+def breadcrumb(items):
+    parts = []
+    for label, href in items:
+        if href is None:
+            parts.append(e(label))
+        else:
+            parts.append('<a href="%s">%s</a>' % (e(href), e(label)))
+    return '<div class="breadcrumb">%s</div>' % " / ".join(parts)
+
+
+def page_template(title, body, css_href="style.css"):
+    return "\n".join([
+        DOCTYPE,
+        '<html lang="zh-CN"><head>',
+        '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
+        "<title>%s</title>" % e(title),
+        '<link rel="stylesheet" href="%s">' % css_href,
+        "</head><body>",
+        body,
+        "</body></html>",
+    ])
+
+
+def symbol_kind_label(sym):
+    return KIND_LABELS.get(sym["kind"], sym["kind"])
+
+
+def symbol_line(sym):
+    return int(sym["item"].get("line", 0) or 0)
+
+
+def function_brief(item, notes, source_lines):
+    member = item["member"]
+    brief_el = member.find("briefdescription")
+    if has_text(brief_el):
+        return render_description(brief_el)
+    note = note_brief(notes, "functions", item["name"])
+    if note:
+        return "<p>%s</p>" % note
+    location = member.find("location")
+    if location is not None:
+        comment = preceding_comment(source_lines, int(location.get("line")))
+        if comment:
+            return "<p>%s</p>" % e(comment)
+    return ""
+
+
+def type_brief(item, notes):
+    kind = "macros" if item["kind"] == "define" else "types"
+    note = note_brief(notes, kind, item["name"])
+    return "<p>%s</p>" % note if note else ""
+
+
+def make_symbol(page, group_id, group_title, item, notes, source_lines):
     kind = item["kind"]
-    brief = note_brief(notes, "types", name)
+    if kind == "function":
+        brief = function_brief(item, notes, source_lines)
+    else:
+        brief = type_brief(item, notes)
+    decl_override = None
+    if kind == "define":
+        decl_override = notes.get("macros", {}).get(
+            item["name"], {}).get("decl")
+    return {
+        "page": page,
+        "group_id": group_id,
+        "group_title": group_title,
+        "kind": kind,
+        "name": item["name"],
+        "item": item,
+        "brief": brief,
+        "brief_plain": plain_text(brief) if brief else "—",
+        "href": "%s/%s.html" % (page["key"], item["name"]),
+        "local": "%s.html" % item["name"],
+        "decl_override": decl_override,
+    }
 
-    parts = ['<div class="card" id="type-%s">' % e(name)]
-    parts.append(
-        '<div class="card-head"><code class="name">%s</code>'
-        '<span class="kind">%s</span></div>'
-        % (e(name), e(KIND_LABELS.get(kind, kind)))
-    )
-    if brief:
-        parts.append('<div class="brief"><p>%s</p></div>' % brief)
 
+def build_groups(page, data, notes, source_lines):
+    groups = []
+    for group_id, group_title, _prefixes in page["groups"]:
+        symbols = []
+        for item in data["grouped_types"][group_id]:
+            symbols.append(make_symbol(
+                page, group_id, group_title, item, notes, source_lines))
+        for item in data["grouped_functions"][group_id]:
+            symbols.append(make_symbol(
+                page, group_id, group_title, item, notes, source_lines))
+        for item in data["grouped_defines"][group_id]:
+            symbols.append(make_symbol(
+                page, group_id, group_title, item, notes, source_lines))
+        if symbols:
+            groups.append({
+                "id": group_id,
+                "title": group_title,
+                "symbols": symbols,
+            })
+    return groups
+
+
+def struct_declaration(item):
+    lines = ["typedef struct %s {" % item["name"]]
+    for field in item["fields"]:
+        bitfield = ":%s" % field["bitfield"] if field["bitfield"] else ""
+        separator = "" if field["type"].endswith("*") else " "
+        line = "    %s%s%s%s;" % (
+            field["type"], separator, field["name"], bitfield)
+        if field["desc"]:
+            line += "  /* %s */" % field["desc"]
+        lines.append(line)
+    lines.append("} %s;" % item["name"])
+    return "\n".join(lines)
+
+
+def enum_declaration(item):
+    lines = ["typedef enum {"]
+    for value in item["values"]:
+        init = " = %s" % value["init"] if value["init"] else ""
+        lines.append("    %s%s," % (value["name"], init))
+    lines.append("} %s;" % item["name"])
+    return "\n".join(lines)
+
+
+def symbol_declaration(sym):
+    if sym.get("decl_override"):
+        return sym["decl_override"]
+    kind = sym["kind"]
+    item = sym["item"]
+    if kind == "function":
+        return item["signature"]
+    if kind in ("typedef", "define"):
+        return item["decl"]
     if kind == "struct":
-        fields = item["fields"]
-        if fields:
-            has_desc = any(field["desc"] for field in fields)
-            head = '<tr><th>字段</th><th>类型</th>'
-            if has_desc:
-                head += "<th>说明</th>"
-            head += "</tr>"
-            parts.append('<table class="fields">%s' % head)
-            for field in fields:
-                field_name = e(field["name"])
-                if field["bitfield"]:
-                    field_name += (
-                        ' <span class="bitfield">: %s</span>'
-                        % e(field["bitfield"])
+        return struct_declaration(item)
+    if kind == "enum":
+        return enum_declaration(item)
+    return ""
+
+
+def render_para_without_sections(para):
+    """渲染 para，但跳过其中的参数表和返回值/注意块。"""
+    parts = []
+    if para.text:
+        parts.append(e(normalize_text(para.text)))
+    for child in para:
+        if child.tag in ("parameterlist", "simplesect"):
+            pass
+        elif child.tag in BLOCK_TAGS:
+            parts.append(render_block(child))
+        else:
+            parts.append(render_inline(child))
+        if child.tail:
+            parts.append(e(normalize_text(child.tail)))
+    return "".join(parts).strip()
+
+
+def render_prose(detail):
+    parts = []
+    for child in detail:
+        if child.tag == "para":
+            inner = render_para_without_sections(child)
+            if inner:
+                parts.append("<p>%s</p>" % inner)
+        elif child.tag in ("itemizedlist", "orderedlist",
+                           "programlisting", "verbatim"):
+            parts.append(render_block(child))
+    return "".join(parts)
+
+
+def collect_params(detail):
+    params = []
+    for plist in detail.iter("parameterlist"):
+        if plist.get("kind", "param") != "param":
+            continue
+        for item in plist.findall("parameteritem"):
+            names = []
+            for pname in item.iter("parametername"):
+                names.append({
+                    "name": element_text(pname),
+                    "direction": pname.get("direction", ""),
+                })
+            desc_el = item.find("parameterdescription")
+            desc = strip_para(render_mixed(desc_el)).strip() \
+                if desc_el is not None else ""
+            params.append({"names": names, "desc": desc})
+    return params
+
+
+def collect_simplesects(detail):
+    returns = []
+    notices = []
+    for section in detail.iter("simplesect"):
+        kind = section.get("kind", "note")
+        inner = strip_para(render_mixed(section)).strip()
+        if not inner:
+            continue
+        if kind == "return":
+            returns.append(inner)
+        elif kind in ("note", "warning", "see"):
+            notices.append((kind, inner))
+    return returns, notices
+
+
+def function_detail(member):
+    detail = member.find("detaileddescription")
+    if detail is None:
+        return "", [], [], []
+    return (
+        render_prose(detail),
+        collect_params(detail),
+        *collect_simplesects(detail),
+    )
+
+
+def render_notice(kind, text):
+    labels = {"note": "注意", "warning": "警告", "see": "参见"}
+    return '<div class="note"><span class="label">%s</span>%s</div>' % (
+        e(labels.get(kind, kind)), text)
+
+
+def render_symbol_table(symbols, prefix):
+    rows = ['<table class="symbol-table"><tr>'
+            '<th>名称</th><th>类型</th><th>说明</th></tr>']
+    for sym in symbols:
+        rows.append(
+            '<tr><td><a href="%s%s.html">%s</a></td><td>%s</td><td>%s</td></tr>'
+            % (
+                e(prefix), e(sym["name"]), e(sym["name"]),
+                e(symbol_kind_label(sym)), e(sym["brief_plain"]),
+            )
+        )
+    rows.append("</table>")
+    return "".join(rows)
+
+
+def render_symbol_page(sym, notes, source_lines):
+    page = sym["page"]
+    kind = sym["kind"]
+    name = sym["name"]
+    item = sym["item"]
+    title = name
+    crefs = [("CDS 参考手册", "../index.html"),
+             (page["file"], "../%s.html" % page["key"])]
+    if sym["group_title"]:
+        crefs.append((sym["group_title"],
+                      "group-%s.html" % sym["group_id"]))
+    crefs.append((name, None))
+
+    body = [breadcrumb(crefs)]
+    body.append("<h1>%s</h1>" % e(name))
+
+    meta = ['<span class="kind">%s</span>' % e(symbol_kind_label(sym))]
+    meta.append('<a href="../%s.html">%s</a>' % (
+        e(page["key"]), e(page["file"])))
+    if sym["group_title"]:
+        meta.append('<a href="group-%s.html">%s</a>' % (
+            e(sym["group_id"]), e(sym["group_title"])))
+    line = symbol_line(sym)
+    if line:
+        meta.append("定义于 <code>%s:%d</code>" % (e(page["file"]), line))
+    body.append('<p class="meta">%s</p>' % " · ".join(meta))
+
+    if sym["brief"]:
+        body.append(sym["brief"])
+
+    body.append('<pre class="language-c"><code>%s</code></pre>'
+                % e(symbol_declaration(sym)))
+
+    if kind == "function":
+        prose, params, returns, notices = function_detail(item["member"])
+        if prose:
+            body.append("<h2>说明</h2>%s" % prose)
+        if params:
+            body.append("<h2>参数</h2>")
+            for param in params:
+                names = ", ".join(
+                    e(p["name"]) + (
+                        ' <span class="dir">%s</span>' % e(p["direction"])
+                        if p["direction"] else ""
                     )
-                row = (
-                    '<tr><td class="fname"><code>%s</code></td>'
-                    '<td class="ftype"><code>%s</code></td>'
-                    % (field_name, e(field["type"]))
+                    for p in param["names"]
                 )
-                if has_desc:
-                    desc = e(field["desc"]) if field["desc"] else '<span class="muted">—</span>'
-                    row += "<td>%s</td>" % desc
-                row += "</tr>"
-                parts.append(row)
-            parts.append("</table>")
+                body.append("<h3>%s</h3>" % names)
+                body.append(as_paragraph(param["desc"]))
+        if returns:
+            body.append("<h2>返回值</h2>")
+            for text in returns:
+                body.append(as_paragraph(text))
+        for kind_name, text in notices:
+            body.append(render_notice(kind_name, text))
+
+    elif kind == "struct":
+        if item["fields"]:
+            body.append("<h2>成员</h2>")
+            for field in item["fields"]:
+                field_name = field["name"]
+                if field["bitfield"]:
+                    field_name += ":%s" % field["bitfield"]
+                body.append("<h3>%s</h3>" % e(field_name))
+                body.append(
+                    '<p class="member-type"><code>%s</code></p>'
+                    % e(field["type"]))
+                if field["desc"]:
+                    body.append("<p>%s</p>" % e(field["desc"]))
 
     elif kind == "enum":
-        values = item["values"]
-        if values:
-            has_init = any(value["init"] for value in values)
-            head = "<tr><th>枚举值</th>"
-            if has_init:
-                head += "<th>值</th>"
-            head += "</tr>"
-            parts.append('<table class="fields">%s' % head)
-            for value in values:
-                row = '<tr><td class="fname"><code>%s</code></td>' % e(value["name"])
-                if has_init:
-                    row += '<td class="ftype"><code>%s</code></td>' % e(value["init"])
-                row += "</tr>"
-                parts.append(row)
-            parts.append("</table>")
+        if item["values"]:
+            body.append("<h2>枚举值</h2>")
+            body.append('<table><tr><th>枚举值</th><th>值</th></tr>')
+            for value in item["values"]:
+                body.append(
+                    '<tr><td><code>%s</code></td><td>%s</td></tr>'
+                    % (e(value["name"]), e(value["init"]) if value["init"] else "")
+                )
+            body.append("</table>")
 
-    elif kind == "typedef":
-        parts.append('<pre class="decl">%s</pre>' % e(item["decl"]))
-
-    parts.append("</div>")
-    return "".join(parts)
+    footer = ['<a href="../index.html">CDS 参考手册</a>',
+              '<a href="../%s.html">%s</a>' % (
+                  e(page["key"]), e(page["file"]))]
+    if sym["group_title"]:
+        footer.append('<a href="group-%s.html">%s</a>' % (
+            e(sym["group_id"]), e(sym["group_title"])))
+    body.append('<div class="footer">%s</div>' % " · ".join(footer))
+    return page_template(title, "\n".join(body), "../style.css")
 
 
-def render_function_card(item, notes, source_lines):
-    member = item["member"]
-    name = item["name"]
-
-    brief_el = member.find("briefdescription")
-    detail_el = member.find("detaileddescription")
-
-    brief_html = ""
-    if has_text(brief_el):
-        brief_html = render_description(brief_el)
-    else:
-        note = note_brief(notes, "functions", name)
-        if note:
-            brief_html = "<p>%s</p>" % note
-        else:
-            comment = preceding_comment(
-                source_lines,
-                int(member.find("location").get("line")),
-            )
-            if comment:
-                brief_html = "<p>%s</p>" % e(comment)
-
-    detail_html = render_description(detail_el) if has_text(detail_el) else ""
-
-    parts = ['<div class="fn" id="fn-%s">' % e(name)]
-    parts.append(
-        '<div class="fn-head"><a class="anchor" href="#fn-%s">#</a>'
-        '<code class="name">%s</code></div>'
-        % (e(name), e(name))
-    )
-    parts.append('<pre class="sig">%s</pre>' % e(item["signature"]))
-    if brief_html:
-        parts.append('<div class="brief">%s</div>' % brief_html)
-    if detail_html:
-        parts.append('<div class="detail">%s</div>' % detail_html)
-    parts.append("</div>")
-    return "".join(parts)
-
-
-def render_macro_card(item, notes):
-    name = item["name"]
-    brief = note_brief(notes, "macros", name)
-
-    parts = ['<div class="card" id="macro-%s">' % e(name)]
-    parts.append(
-        '<div class="card-head"><code class="name">%s</code>'
-        '<span class="kind">宏</span></div>' % e(name)
-    )
-    parts.append('<pre class="decl">%s</pre>' % e(item["decl"]))
-    if brief:
-        parts.append('<div class="brief"><p>%s</p></div>' % brief)
-    parts.append("</div>")
-    return "".join(parts)
-
-
-def render_page(page, notes, pages, data, header_path):
-    source_lines = header_path.read_text(encoding="utf-8").splitlines()
+def render_header_page(page, groups, notes):
     meta = notes.get("headers", {}).get(page["key"], {})
     title = meta.get("title", page["file"])
     window_title = meta.get("chm_label", page["file"])
@@ -962,92 +1411,55 @@ def render_page(page, notes, pages, data, header_path):
     lead = meta.get("lead", "")
     tips = meta.get("tips", [])
 
-    groups = page["groups"]
-
-    out = [DOCTYPE, '<html lang="zh-CN"><head>',
-           '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
-           "<title>%s</title>" % e(window_title),
-           '<link rel="stylesheet" href="style.css">',
-           "</head><body>",
-           topbar(page["key"], pages),
-           '<div class="wrap">']
-
-    out.append('<div class="pagehead">')
-    out.append("<h1>%s</h1>" % e(title))
+    body = [breadcrumb([("CDS 参考手册", "index.html"), (title, None)])]
+    body.append("<h1>%s</h1>" % e(title))
     if subtitle:
-        out.append('<p class="subtitle">%s</p>' % subtitle)
+        body.append('<p class="subtitle">%s</p>' % subtitle)
     if lead:
-        out.append('<p class="lead">%s</p>' % lead)
+        body.append('<p class="lead">%s</p>' % lead)
     if tips:
-        out.append('<ul class="tips">')
+        body.append('<ul class="tips">')
         for tip in tips:
-            out.append("<li>%s</li>" % tip)
-        out.append("</ul>")
-    out.append("</div>")
+            body.append("<li>%s</li>" % tip)
+        body.append("</ul>")
 
-    # 本页导航
-    nav = ['<div class="toc"><strong>本页</strong>']
-    if data["types"]:
-        nav.append(
-            '<a href="#types">类型 <span class="count">%d</span></a>'
-            % len(data["types"])
-        )
-    if data["functions"]:
-        nav.append(
-            '<a href="#functions">函数 <span class="count">%d</span></a>'
-            % len(data["functions"])
-        )
-    if data["defines"]:
-        nav.append(
-            '<a href="#macros">宏 <span class="count">%d</span></a>'
-            % len(data["defines"])
-        )
-    nav.append("</div>")
-    out.extend(nav)
+    if len(groups) > 1 or (groups and groups[0]["title"]):
+        body.append("<h2>分组</h2>")
+        body.append('<table class="symbol-table"><tr>'
+                    "<th>分组</th><th>符号数</th></tr>")
+        for group in groups:
+            body.append(
+                '<tr><td><a href="%s/group-%s.html">%s</a></td>'
+                "<td>%d</td></tr>"
+                % (e(page["key"]), e(group["id"]), e(group["title"]),
+                   len(group["symbols"]))
+            )
+        body.append("</table>")
+    else:
+        for group in groups:
+            body.append(render_symbol_table(
+                group["symbols"], page["key"] + "/"))
 
-    if data["types"]:
-        out.append('<h2 id="types">类型 <span class="count">%d</span></h2>'
-                   % len(data["types"]))
-        for gid, group_title, _prefixes in groups:
-            items = data["grouped_types"][gid]
-            if not items:
-                continue
-            if group_title:
-                out.append('<h3 id="types-%s">%s <span class="count">%d</span></h3>'
-                           % (gid, e(group_title), len(items)))
-            for item in items:
-                out.append(render_type_card(item, notes))
+    body.append('<div class="footer"><a href="index.html">CDS 参考手册</a>'
+                "</div>")
+    return page_template(window_title, "\n".join(body), "style.css")
 
-    if data["functions"]:
-        out.append('<h2 id="functions">函数 <span class="count">%d</span></h2>'
-                   % len(data["functions"]))
-        for gid, group_title, _prefixes in groups:
-            items = data["grouped_functions"][gid]
-            if not items:
-                continue
-            if group_title:
-                out.append('<h3 id="functions-%s">%s <span class="count">%d</span></h3>'
-                           % (gid, e(group_title), len(items)))
-            for item in items:
-                out.append(render_function_card(item, notes, source_lines))
 
-    if data["defines"]:
-        out.append('<h2 id="macros">宏 <span class="count">%d</span></h2>'
-                   % len(data["defines"]))
-        for gid, group_title, _prefixes in groups:
-            items = data["grouped_defines"][gid]
-            if not items:
-                continue
-            if group_title:
-                out.append('<h3 id="macros-%s">%s <span class="count">%d</span></h3>'
-                           % (gid, e(group_title), len(items)))
-            for item in items:
-                out.append(render_macro_card(item, notes))
-
-    out.append('<div class="footer">由 tools/docgen/gen_docs.py 从 %s 生成</div>'
-               % e(page["file"]))
-    out.append("</div></body></html>")
-    return "\n".join(out)
+def render_group_page(page, group, notes):
+    label = GROUP_TOC_LABELS.get(group["id"], group["id"])
+    body = [breadcrumb([
+        ("CDS 参考手册", "../index.html"),
+        (page["file"], "../%s.html" % page["key"]),
+        (group["title"], None),
+    ])]
+    body.append("<h1>%s</h1>" % e(group["title"]))
+    body.append('<p class="lead">本组共 %d 个符号。</p>'
+                % len(group["symbols"]))
+    body.append(render_symbol_table(group["symbols"], ""))
+    body.append('<div class="footer"><a href="../index.html">CDS 参考手册</a>'
+                ' · <a href="../%s.html">%s</a></div>'
+                % (e(page["key"]), e(page["file"])))
+    return page_template(label, "\n".join(body), "../style.css")
 
 
 QUICKSTART = """\
@@ -1057,6 +1469,9 @@ QUICKSTART = """\
 
 #define RBTREE_IMPLEMENTATION
 #include "rbtree.h"
+
+#define QJSON_IMPLEMENTATION
+#include "qjson.h"
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
@@ -1069,74 +1484,55 @@ QUICKSTART = """\
 """
 
 
-def render_index(notes, pages, page_data):
+def render_home(notes, pages, page_data):
     meta = notes.get("index", {})
     title = meta.get("title", "CDS 参考手册")
     window_title = meta.get("chm_title", "CDS Reference")
     lead = meta.get("lead", "")
     tips = meta.get("tips", [])
 
-    out = [DOCTYPE, '<html lang="zh-CN"><head>',
-           '<meta http-equiv="Content-Type" content="text/html; charset=utf-8">',
-           "<title>%s</title>" % e(window_title),
-           '<link rel="stylesheet" href="style.css">',
-           "</head><body>",
-           topbar("index", pages),
-           '<div class="wrap">']
-
-    out.append('<div class="pagehead">')
-    out.append("<h1>%s</h1>" % e(title))
+    body = ["<h1>%s</h1>" % e(title)]
     if lead:
-        out.append('<p class="lead">%s</p>' % lead)
+        body.append('<p class="lead">%s</p>' % lead)
     if tips:
-        out.append('<ul class="tips">')
+        body.append('<ul class="tips">')
         for tip in tips:
-            out.append("<li>%s</li>" % tip)
-        out.append("</ul>")
-    out.append("</div>")
+            body.append("<li>%s</li>" % tip)
+        body.append("</ul>")
 
-    out.append('<div class="intro"><h2>模块</h2>')
-    out.append('<table class="page-list"><tr><th>头文件</th><th>内容</th>'
-               "<th>规模</th></tr>")
+    body.append("<h2>模块</h2>")
+    body.append('<table class="symbol-table"><tr>'
+                "<th>头文件</th><th>内容</th><th>规模</th></tr>")
     for page in pages:
         data = page_data[page["key"]]
         meta_page = notes.get("headers", {}).get(page["key"], {})
         subtitle = meta_page.get("subtitle", "")
-        size = []
+        counts = []
         if data["types"]:
-            size.append("%d 个类型" % len(data["types"]))
+            counts.append("%d 个类型" % len(data["types"]))
         if data["functions"]:
-            size.append("%d 个函数" % len(data["functions"]))
+            counts.append("%d 个函数" % len(data["functions"]))
         if data["defines"]:
-            size.append("%d 个宏" % len(data["defines"]))
-        out.append(
-            '<tr><td class="name-cell"><a href="%s.html">%s</a></td>'
-            "<td>%s</td><td>%s</td></tr>"
-            % (page["key"], e(page["file"]), subtitle, " · ".join(size))
+            counts.append("%d 个宏" % len(data["defines"]))
+        body.append(
+            '<tr><td><a href="%s.html">%s</a></td><td>%s</td><td>%s</td></tr>'
+            % (e(page["key"]), e(page["file"]), subtitle, " · ".join(counts))
         )
-    out.append("</table></div>")
+    body.append("</table>")
 
-    out.append('<div class="intro"><h2>快速开始</h2>')
-    out.append('<pre class="code">%s</pre>' % e(QUICKSTART))
-    out.append("<p>其它源文件只需要 <code>#include</code> 对应的头文件；"
-               "实现宏只能在一个 .c 文件里定义。</p>")
-    out.append("</div>")
+    body.append("<h2>快速开始</h2>")
+    body.append('<pre class="language-c"><code>%s</code></pre>'
+                % e(QUICKSTART))
+    body.append("<p>其它源文件只需要 <code>#include</code> 对应的头文件；"
+                "实现宏只能在一个 .c 文件里定义。</p>")
+    body.append('<div class="footer">由 tools/docgen/gen_docs.py 生成；'
+                '打开任意函数或结构体页面查看详情。</div>')
+    return page_template(window_title, "\n".join(body), "style.css")
 
-    out.append('<div class="footer">由 tools/docgen/gen_docs.py 生成</div>')
-    out.append("</div></body></html>")
-    return "\n".join(out)
 
-
-# ---------------------------------------------------------------------------
-# CHM 工程文件
-# ---------------------------------------------------------------------------
-
-def write_hhp(out_dir, pages, notes):
+def write_hhp(out_dir, files, notes):
     meta = notes.get("index", {})
     title = meta.get("chm_title", "CDS Reference")
-    files = ["html/index.html", "html/style.css"]
-    files.extend("html/%s.html" % page["key"] for page in pages)
-
     lines = [
         "[OPTIONS]",
         "Title=%s" % title,
@@ -1144,8 +1540,6 @@ def write_hhp(out_dir, pages, notes):
         "Compiled file=CDS.chm",
         "Contents file=toc.hhc",
         "Index file=cds.hhk",
-        # HTML Help 的导航栏（hhc/hhk）按 ANSI 代码页解释，不能放 UTF-8
-        # 中文；这里只保留 LCID，标签用 ASCII。
         "Language=0x804",
         "Display compile progress=No",
         "Full-text search=Yes",
@@ -1156,71 +1550,94 @@ def write_hhp(out_dir, pages, notes):
     (out_dir / "cds.hhp").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def write_hhc(out_dir, pages, notes):
-    items = [
-        '<LI><OBJECT type="text/sitemap">'
-        '<param name="Name" value="Overview">'
-        '<param name="Local" value="html/index.html">'
-        "</OBJECT>"
-    ]
+def toc_node(name, local, children=None):
+    return {"name": name, "local": local, "children": children or []}
+
+
+def render_toc(nodes):
+    lines = ["<UL>"]
+    for node in nodes:
+        lines.append("<LI><OBJECT type=\"text/sitemap\">")
+        lines.append('<param name="Name" value="%s">' % e(node["name"]))
+        lines.append('<param name="Local" value="%s">' % e(node["local"]))
+        lines.append("</OBJECT>")
+        if node["children"]:
+            lines.append(render_toc(node["children"]))
+    lines.append("</UL>")
+    return "\n".join(lines)
+
+
+def write_hhc(out_dir, pages, groups_by_key, notes):
+    nodes = [toc_node("Overview", "html/index.html")]
     for page in pages:
         meta = notes.get("headers", {}).get(page["key"], {})
         label = meta.get("chm_label", page["file"])
-        items.append(
-            '<LI><OBJECT type="text/sitemap">'
-            '<param name="Name" value="%s">'
-            '<param name="Local" value="html/%s.html">'
-            "</OBJECT>" % (e(label), page["key"])
-        )
+        groups = groups_by_key[page["key"]]
+        header = toc_node(label, "html/%s.html" % page["key"])
+        if len(groups) == 1 and not groups[0]["title"]:
+            header["children"] = [
+                toc_node(sym["name"], "html/%s/%s.html" % (
+                    page["key"], sym["name"]))
+                for sym in groups[0]["symbols"]
+            ]
+        else:
+            for group in groups:
+                group_label = GROUP_TOC_LABELS.get(
+                    group["id"], group["id"])
+                children = [
+                    toc_node(sym["name"], "html/%s/%s.html" % (
+                        page["key"], sym["name"]))
+                    for sym in group["symbols"]
+                ]
+                header["children"].append(toc_node(
+                    group_label,
+                    "html/%s/group-%s.html" % (page["key"], group["id"]),
+                    children,
+                ))
+        nodes.append(header)
 
     document = "\n".join([
-        "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML//EN\">",
+        '<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">',
         "<HTML><HEAD>",
         '<meta name="GENERATOR" content="CDS docgen">',
         "</HEAD><BODY>",
-        '<OBJECT type="text/site properties">',
-        '<param name="ImageType" value="Folder">',
-        "</OBJECT>",
-        "<UL>",
-        *items,
-        "</UL>",
+        render_toc(nodes),
         "</BODY></HTML>",
         "",
     ])
     (out_dir / "toc.hhc").write_text(document, encoding="utf-8")
 
 
-def write_hhk(out_dir, pages, page_data):
+def write_hhk(out_dir, pages, groups_by_key, notes):
     entries = []
     for page in pages:
-        data = page_data[page["key"]]
-        for item in data["types"]:
-            entries.append((item["name"], "%s.html#type-%s"
-                            % (page["key"], item["name"])))
-            if item["kind"] == "enum":
-                for value in item["values"]:
-                    entries.append((value["name"], "%s.html#type-%s"
-                                    % (page["key"], item["name"])))
-        for item in data["functions"]:
-            entries.append((item["name"], "%s.html#fn-%s"
-                            % (page["key"], item["name"])))
-        for item in data["defines"]:
-            entries.append((item["name"], "%s.html#macro-%s"
-                            % (page["key"], item["name"])))
+        meta = notes.get("headers", {}).get(page["key"], {})
+        entries.append((
+            meta.get("chm_label", page["file"]),
+            "html/%s.html" % page["key"],
+        ))
+        for group in groups_by_key[page["key"]]:
+            if group["title"]:
+                entries.append((
+                    GROUP_TOC_LABELS.get(group["id"], group["id"]),
+                    "html/%s/group-%s.html" % (page["key"], group["id"]),
+                ))
+            for sym in group["symbols"]:
+                entries.append((
+                    sym["name"],
+                    "html/%s/%s.html" % (page["key"], sym["name"]),
+                ))
 
     entries.sort(key=lambda entry: entry[0].lower())
-
     items = []
     for name, local in entries:
-        items.append(
-            '<LI><OBJECT type="text/sitemap">'
-            '<param name="Name" value="%s">'
-            '<param name="Local" value="html/%s">'
-            "</OBJECT>" % (e(name), local)
-        )
+        items.append("<LI><OBJECT type=\"text/sitemap\">")
+        items.append('<param name="Name" value="%s">' % e(name))
+        items.append('<param name="Local" value="%s">' % e(local))
+        items.append("</OBJECT>")
 
     document = "\n".join([
-        "<!DOCTYPE HTML PUBLIC \"-//IETF//DTD HTML//EN\">",
+        '<!DOCTYPE HTML PUBLIC "-//IETF//DTD HTML//EN">',
         "<HTML><HEAD>",
         '<meta name="GENERATOR" content="CDS docgen">',
         "</HEAD><BODY>",
@@ -1232,10 +1649,6 @@ def write_hhk(out_dir, pages, page_data):
     ])
     (out_dir / "cds.hhk").write_text(document, encoding="utf-8")
 
-
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1264,16 +1677,13 @@ def main():
         if compound.get("kind") == "file"
     }
 
-    html_dir.mkdir(parents=True, exist_ok=True)
-    for old in html_dir.glob("*"):
-        if old.is_file():
-            old.unlink()
-    for name in ("cds.hhp", "toc.hhc", "cds.hhk"):
-        old = out_dir / name
-        if old.exists():
-            old.unlink()
+    if html_dir.exists():
+        shutil.rmtree(html_dir)
+    html_dir.mkdir(parents=True)
 
     page_data = {}
+    groups_by_key = {}
+    source_lines = {}
     for page in PAGES:
         if page["file"] not in file_refs:
             print("错误：Doxygen XML 里没有 %s" % page["file"], file=sys.stderr)
@@ -1288,31 +1698,57 @@ def main():
             notes,
             header_paths[page["file"]],
         )
-
-    (html_dir / "style.css").write_text(STYLE_CSS, encoding="utf-8")
-    (html_dir / "index.html").write_text(
-        render_index(notes, PAGES, page_data), encoding="utf-8")
-
-    for page in PAGES:
-        document = render_page(
+        source_lines[page["key"]] = header_paths[page["file"]].read_text(
+            encoding="utf-8").splitlines()
+        groups_by_key[page["key"]] = build_groups(
             page,
-            notes,
-            PAGES,
             page_data[page["key"]],
-            header_paths[page["file"]],
+            notes,
+            source_lines[page["key"]],
         )
-        (html_dir / (page["key"] + ".html")).write_text(
-            document, encoding="utf-8")
 
-    write_hhp(out_dir, PAGES, notes)
-    write_hhc(out_dir, PAGES, notes)
-    write_hhk(out_dir, PAGES, page_data)
+    html_files = ["html/index.html", "html/style.css"]
+    (html_dir / "style.css").write_text(PAGE_CSS, encoding="utf-8")
+    (html_dir / "index.html").write_text(
+        render_home(notes, PAGES, page_data), encoding="utf-8")
+
+    symbol_pages = 0
+    for page in PAGES:
+        key = page["key"]
+        groups = groups_by_key[key]
+        header_file = html_dir / (key + ".html")
+        header_file.write_text(
+            render_header_page(page, groups, notes), encoding="utf-8")
+        html_files.append("html/%s.html" % key)
+
+        page_dir = html_dir / key
+        page_dir.mkdir(parents=True, exist_ok=True)
+        for group in groups:
+            if group["title"]:
+                group_file = page_dir / ("group-%s.html" % group["id"])
+                group_file.write_text(
+                    render_group_page(page, group, notes), encoding="utf-8")
+                html_files.append("html/%s/group-%s.html" % (key, group["id"]))
+            for sym in group["symbols"]:
+                symbol_file = page_dir / (sym["name"] + ".html")
+                symbol_file.write_text(
+                    render_symbol_page(sym, notes, source_lines[key]),
+                    encoding="utf-8")
+                html_files.append("html/%s/%s.html" % (key, sym["name"]))
+                symbol_pages += 1
+
+    write_hhp(out_dir, html_files, notes)
+    write_hhc(out_dir, PAGES, groups_by_key, notes)
+    write_hhk(out_dir, PAGES, groups_by_key, notes)
 
     for page in PAGES:
         data = page_data[page["key"]]
-        print("%-10s %2d 类型  %2d 函数  %2d 宏 -> %s"
+        groups = groups_by_key[page["key"]]
+        count = sum(len(group["symbols"]) for group in groups)
+        print("%-12s %2d 类型  %2d 函数  %2d 宏 -> %3d 个符号页面"
               % (page["file"], len(data["types"]), len(data["functions"]),
-                 len(data["defines"]), html_dir / (page["key"] + ".html")))
+                 len(data["defines"]), count))
+    print("共 %d 个符号页面，%d 个 HTML 文件" % (symbol_pages, len(html_files)))
     return 0
 
 

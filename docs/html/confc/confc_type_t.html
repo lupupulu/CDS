@@ -1,0 +1,35 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_type_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_type_t</div>
+<h1>confc_type_t</h1>
+<p class="meta"><span class="kind">枚举</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:238</code></p>
+<p>TOML / YAML / JSON 共用的节点类型标签。所有具体节点结构体都以它作为第一个字段，所以 confc_type_t * 可以在整棵树里通用；toml_type_t / yaml_type_t / json_type_t 都是它的别名。</p>
+<pre class="language-c"><code>typedef enum {
+    CONFC_NULL,
+    CONFC_STRING,
+    CONFC_INTEGER,
+    CONFC_FLOAT,
+    CONFC_BOOLEAN,
+    CONFC_DATETIME,
+    CONFC_ARRAY,
+    CONFC_TABLE,
+    CONFC_ARRAY_OF_TABLES,
+} confc_type_t;</code></pre>
+<h2>枚举值</h2>
+<table><tr><th>枚举值</th><th>值</th></tr>
+<tr><td><code>CONFC_NULL</code></td><td></td></tr>
+<tr><td><code>CONFC_STRING</code></td><td></td></tr>
+<tr><td><code>CONFC_INTEGER</code></td><td></td></tr>
+<tr><td><code>CONFC_FLOAT</code></td><td></td></tr>
+<tr><td><code>CONFC_BOOLEAN</code></td><td></td></tr>
+<tr><td><code>CONFC_DATETIME</code></td><td></td></tr>
+<tr><td><code>CONFC_ARRAY</code></td><td></td></tr>
+<tr><td><code>CONFC_TABLE</code></td><td></td></tr>
+<tr><td><code>CONFC_ARRAY_OF_TABLES</code></td><td></td></tr>
+</table>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

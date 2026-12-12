@@ -4,9 +4,7 @@
 <title>markuplang.h - HTML parser</title>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="rbtree.html">rbtree.h</a><a href="markuplang.html" class="current">markuplang.h</a></span></div></div>
-<div class="wrap">
-<div class="pagehead">
+<div class="breadcrumb"><a href="index.html">CDS 参考手册</a> / markuplang.h</div>
 <h1>markuplang.h</h1>
 <p class="subtitle">HTML 文档和片段解析</p>
 <p class="lead">从文件或内存构建 HTML 节点树，按源顺序保留文本、子元素和属性。</p>
@@ -17,19 +15,6 @@
 <li>支持 <code>p</code>、<code>li</code>、<code>dt</code>、<code>dd</code> 的常见隐式闭合，最多嵌套 256 层。树按标签嵌套构建，支持有限的 HTML 容错规则。</li>
 <li>跳过注释和 DOCTYPE。<code>script</code>、<code>style</code> 等保留原始正文。普通文本、属性、<code>title</code> 和 <code>textarea</code> 支持带分号的数字和常用命名字符引用。</li>
 </ul>
-</div>
-<div class="toc"><strong>本页</strong>
-<a href="#types">类型 <span class="count">4</span></a>
-<a href="#functions">函数 <span class="count">3</span></a>
-</div>
-<h2 id="types">类型 <span class="count">4</span></h2>
-<div class="card" id="type-html_type_t"><div class="card-head"><code class="name">html_type_t</code><span class="kind">枚举</span></div><div class="brief"><p>节点的类型标签。HTML_ELEMENTS 表示元素，HTML_STRING 表示文本。</p></div><table class="fields"><tr><th>枚举值</th></tr><tr><td class="fname"><code>HTML_NULL</code></td></tr><tr><td class="fname"><code>HTML_STRING</code></td></tr><tr><td class="fname"><code>HTML_ELEMENTS</code></td></tr></table></div>
-<div class="card" id="type-html_attribute_t"><div class="card-head"><code class="name">html_attribute_t</code><span class="kind">结构体</span></div><div class="brief"><p>属性名和属性值。重复属性保留首项。省略值时 content 为 NULL，显式空值为空字符串。</p></div><table class="fields"><tr><th>字段</th><th>类型</th><th>说明</th></tr><tr><td class="fname"><code>key</code></td><td class="ftype"><code>char *</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>content</code></td><td class="ftype"><code>char *</code></td><td>没有等号的属性为 NULL，显式空值为 ""。</td></tr></table></div>
-<div class="card" id="type-html_element_t"><div class="card-head"><code class="name">html_element_t</code><span class="kind">结构体</span></div><div class="brief"><p>树节点。元素节点用 tag、attr 和 size 保存标签及属性，用 content 和 content_size 保存有序子节点。文本节点使用 text。</p></div><table class="fields"><tr><th>字段</th><th>类型</th><th>说明</th></tr><tr><td class="fname"><code>tag</code></td><td class="ftype"><code>char *</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>attr</code></td><td class="ftype"><code>html_attribute_t *</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>size</code></td><td class="ftype"><code>size_t</code></td><td>属性数</td></tr><tr><td class="fname"><code>type</code></td><td class="ftype"><code>html_type_t</code></td><td><span class="muted">—</span></td></tr><tr><td class="fname"><code>text</code></td><td class="ftype"><code>char *</code></td><td>HTML_STRING 节点。</td></tr><tr><td class="fname"><code>content</code></td><td class="ftype"><code>struct html_element_t *</code></td><td>HTML_ELEMENTS 节点的有序子节点，可混合元素和文本。</td></tr><tr><td class="fname"><code>content_size</code></td><td class="ftype"><code>size_t</code></td><td><span class="muted">—</span></td></tr></table></div>
-<div class="card" id="type-html_t"><div class="card-head"><code class="name">html_t</code><span class="kind">结构体</span></div><div class="brief"><p>HTML 解析结果。elements 和 size 描述按源码顺序排列的根节点，可同时包含元素和文本。</p></div><table class="fields"><tr><th>字段</th><th>类型</th><th>说明</th></tr><tr><td class="fname"><code>elements</code></td><td class="ftype"><code>html_element_t *</code></td><td>有序根节点，可混合元素和文本。</td></tr><tr><td class="fname"><code>size</code></td><td class="ftype"><code>size_t</code></td><td><span class="muted">—</span></td></tr></table></div>
-<h2 id="functions">函数 <span class="count">3</span></h2>
-<div class="fn" id="fn-html_load"><div class="fn-head"><a class="anchor" href="#fn-html_load">#</a><code class="name">html_load</code></div><pre class="sig">html_t *html_load(const char *filename);</pre><div class="brief"><p>读取并解析 HTML 文件。空文件返回空树，失败返回 NULL。</p></div></div>
-<div class="fn" id="fn-html_load_from"><div class="fn-head"><a class="anchor" href="#fn-html_load_from">#</a><code class="name">html_load_from</code></div><pre class="sig">html_t *html_load_from(const char *file);</pre><div class="brief"><p>解析以 NUL 结尾的 HTML 字符串。返回的树独立持有数据，失败返回 NULL。</p></div></div>
-<div class="fn" id="fn-html_unload"><div class="fn-head"><a class="anchor" href="#fn-html_unload">#</a><code class="name">html_unload</code></div><pre class="sig">void html_unload(html_t *file);</pre><div class="brief"><p>释放 HTML 树及其中的字符串、属性和子节点。参数允许为 NULL。</p></div></div>
-<div class="footer">由 tools/docgen/gen_docs.py 从 markuplang.h 生成</div>
-</div></body></html>
+<table class="symbol-table"><tr><th>名称</th><th>类型</th><th>说明</th></tr><tr><td><a href="markuplang/html_type_t.html">html_type_t</a></td><td>枚举</td><td>节点的类型标签。HTML_ELEMENTS 表示元素，HTML_STRING 表示文本。</td></tr><tr><td><a href="markuplang/html_attribute_t.html">html_attribute_t</a></td><td>结构体</td><td>属性名和属性值。重复属性保留首项。省略值时 content 为 NULL，显式空值为空字符串。</td></tr><tr><td><a href="markuplang/html_element_t.html">html_element_t</a></td><td>结构体</td><td>树节点。元素节点用 tag、attr 和 size 保存标签及属性，用 content 和 content_size 保存有序子节点。文本节点使用 text。</td></tr><tr><td><a href="markuplang/html_t.html">html_t</a></td><td>结构体</td><td>HTML 解析结果。elements 和 size 描述按源码顺序排列的根节点，可同时包含元素和文本。</td></tr><tr><td><a href="markuplang/html_load.html">html_load</a></td><td>函数</td><td>读取并解析 HTML 文件。空文件返回空树，失败返回 NULL。</td></tr><tr><td><a href="markuplang/html_load_from.html">html_load_from</a></td><td>函数</td><td>解析以 NUL 结尾的 HTML 字符串。返回的树独立持有数据，失败返回 NULL。</td></tr><tr><td><a href="markuplang/html_unload.html">html_unload</a></td><td>函数</td><td>释放 HTML 树及其中的字符串、属性和子节点。参数允许为 NULL。</td></tr></table>
+<div class="footer"><a href="index.html">CDS 参考手册</a></div>
+</body></html>

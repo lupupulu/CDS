@@ -1,0 +1,13 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_add_pair</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_add_pair</div>
+<h1>confc_add_pair</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:324</code></p>
+<p>把键值对按 key 升序插进 table：key 拷贝，value 所有权总是转给 table（失败时也会释放）；重复键覆盖旧值，value 为 NULL 时补一个 CONFC_NULL 节点。成功返回 0，参数非法或分配失败返回 1。</p>
+<pre class="language-c"><code>int confc_add_pair(confc_table_t *table, const char *key, confc_type_t *value);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

@@ -3,189 +3,901 @@
 <meta name="GENERATOR" content="CDS docgen">
 </HEAD><BODY>
 <UL>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_add_pair"><param name="Local" value="html/confc.html#fn-confc_add_pair"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_ARRAY"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_ARRAY_OF_TABLES"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_array_t"><param name="Local" value="html/confc.html#type-confc_array_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_BOOLEAN"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_boolean_t"><param name="Local" value="html/confc.html#type-confc_boolean_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_DATETIME"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_datetime_t"><param name="Local" value="html/confc.html#type-confc_datetime_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_find_path"><param name="Local" value="html/confc.html#fn-confc_ex_find_path"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_parse_esc"><param name="Local" value="html/confc.html#fn-confc_ex_parse_esc"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_parse_esc_all"><param name="Local" value="html/confc.html#fn-confc_ex_parse_esc_all"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_parse_esc_unicode"><param name="Local" value="html/confc.html#fn-confc_ex_parse_esc_unicode"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_str_to_date"><param name="Local" value="html/confc.html#fn-confc_ex_str_to_date"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_str_to_float"><param name="Local" value="html/confc.html#fn-confc_ex_str_to_float"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_ex_str_to_int"><param name="Local" value="html/confc.html#fn-confc_ex_str_to_int"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_find"><param name="Local" value="html/confc.html#fn-confc_find"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_find_path"><param name="Local" value="html/confc.html#fn-confc_find_path"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_FLOAT"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_float_t"><param name="Local" value="html/confc.html#type-confc_float_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_from_ini"><param name="Local" value="html/confc.html#fn-confc_from_ini"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_INTEGER"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_integer_t"><param name="Local" value="html/confc.html#type-confc_integer_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_is_null"><param name="Local" value="html/confc.html#fn-confc_is_null"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_lookup_table"><param name="Local" value="html/confc.html#fn-confc_lookup_table"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_NULL"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_pair_t"><param name="Local" value="html/confc.html#type-confc_pair_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_parse_esc"><param name="Local" value="html/confc.html#fn-confc_parse_esc"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_parse_esc_all"><param name="Local" value="html/confc.html#fn-confc_parse_esc_all"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_parse_esc_unicode"><param name="Local" value="html/confc.html#fn-confc_parse_esc_unicode"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_POSIX_IO"><param name="Local" value="html/confc.html#macro-CONFC_POSIX_IO"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_str_to_date"><param name="Local" value="html/confc.html#fn-confc_str_to_date"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_str_to_float"><param name="Local" value="html/confc.html#fn-confc_str_to_float"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_str_to_int"><param name="Local" value="html/confc.html#fn-confc_str_to_int"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_STRING"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_string_t"><param name="Local" value="html/confc.html#type-confc_string_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_t"><param name="Local" value="html/confc.html#type-confc_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="CONFC_TABLE"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_table_t"><param name="Local" value="html/confc.html#type-confc_table_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_take_boolean"><param name="Local" value="html/confc.html#fn-confc_take_boolean"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_take_float"><param name="Local" value="html/confc.html#fn-confc_take_float"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_take_integer"><param name="Local" value="html/confc.html#fn-confc_take_integer"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_take_string"><param name="Local" value="html/confc.html#fn-confc_take_string"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_type_t"><param name="Local" value="html/confc.html#type-confc_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_unload"><param name="Local" value="html/confc.html#fn-confc_unload"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_write_json"><param name="Local" value="html/confc.html#fn-confc_write_json"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_write_json_to_memory"><param name="Local" value="html/confc.html#fn-confc_write_json_to_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_write_toml"><param name="Local" value="html/confc.html#fn-confc_write_toml"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="confc_write_yaml"><param name="Local" value="html/confc.html#fn-confc_write_yaml"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_add"><param name="Local" value="html/darray.html#fn-da_add"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_add_loc"><param name="Local" value="html/darray.html#fn-da_add_loc"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_add_loc_range"><param name="Local" value="html/darray.html#fn-da_add_loc_range"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_add_range"><param name="Local" value="html/darray.html#fn-da_add_range"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_clear"><param name="Local" value="html/darray.html#fn-da_clear"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_del"><param name="Local" value="html/darray.html#fn-da_del"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_fake_clear"><param name="Local" value="html/darray.html#fn-da_fake_clear"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_fake_pop"><param name="Local" value="html/darray.html#fn-da_fake_pop"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_init"><param name="Local" value="html/darray.html#fn-da_init"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_pop"><param name="Local" value="html/darray.html#fn-da_pop"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="da_resize"><param name="Local" value="html/darray.html#fn-da_resize"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="darray_t"><param name="Local" value="html/darray.html#macro-darray_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_attribute_t"><param name="Local" value="html/markuplang.html#type-html_attribute_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_element_t"><param name="Local" value="html/markuplang.html#type-html_element_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_ELEMENTS"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_load"><param name="Local" value="html/markuplang.html#fn-html_load"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_load_from"><param name="Local" value="html/markuplang.html#fn-html_load_from"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_NULL"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="HTML_STRING"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_t"><param name="Local" value="html/markuplang.html#type-html_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_type_t"><param name="Local" value="html/markuplang.html#type-html_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="html_unload"><param name="Local" value="html/markuplang.html#fn-html_unload"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="IN_NO_ECHO"><param name="Local" value="html/input.html#macro-IN_NO_ECHO"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="IN_NO_HANDLE_CHAR"><param name="Local" value="html/input.html#macro-IN_NO_HANDLE_CHAR"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_add_pair"><param name="Local" value="html/confc.html#fn-ini_add_pair"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_add_section"><param name="Local" value="html/confc.html#fn-ini_add_section"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_del_pair"><param name="Local" value="html/confc.html#fn-ini_del_pair"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_del_pair_from_section"><param name="Local" value="html/confc.html#fn-ini_del_pair_from_section"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_del_section"><param name="Local" value="html/confc.html#fn-ini_del_section"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_find"><param name="Local" value="html/confc.html#fn-ini_find"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_load"><param name="Local" value="html/confc.html#fn-ini_load"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_load_from_memory"><param name="Local" value="html/confc.html#fn-ini_load_from_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_lookup"><param name="Local" value="html/confc.html#fn-ini_lookup"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_lookup_from_section"><param name="Local" value="html/confc.html#fn-ini_lookup_from_section"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_lookup_section"><param name="Local" value="html/confc.html#fn-ini_lookup_section"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_pair_t"><param name="Local" value="html/confc.html#type-ini_pair_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_section_t"><param name="Local" value="html/confc.html#type-ini_section_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_t"><param name="Local" value="html/confc.html#type-ini_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_unload"><param name="Local" value="html/confc.html#fn-ini_unload"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_write"><param name="Local" value="html/confc.html#fn-ini_write"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_write_fd"><param name="Local" value="html/confc.html#fn-ini_write_fd"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="ini_write_to_memory"><param name="Local" value="html/confc.html#fn-ini_write_to_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input"><param name="Local" value="html/input.html#fn-input"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_add_history"><param name="Local" value="html/input.html#fn-input_add_history"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_backspace"><param name="Local" value="html/input.html#fn-input_backspace"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_basic"><param name="Local" value="html/input.html#fn-input_basic"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_buffer_t"><param name="Local" value="html/input.html#type-input_buffer_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_clear"><param name="Local" value="html/input.html#fn-input_clear"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_clear_last_word"><param name="Local" value="html/input.html#fn-input_clear_last_word"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_clear_left"><param name="Local" value="html/input.html#fn-input_clear_left"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_clear_right"><param name="Local" value="html/input.html#fn-input_clear_right"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_delete"><param name="Local" value="html/input.html#fn-input_delete"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_init"><param name="Local" value="html/input.html#fn-input_init"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_insert"><param name="Local" value="html/input.html#fn-input_insert"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_key_config_t"><param name="Local" value="html/input.html#type-input_key_config_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_key_func"><param name="Local" value="html/input.html#type-input_key_func"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_last_history"><param name="Local" value="html/input.html#fn-input_last_history"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_last_word"><param name="Local" value="html/input.html#fn-input_last_word"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_left"><param name="Local" value="html/input.html#fn-input_left"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_next_history"><param name="Local" value="html/input.html#fn-input_next_history"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_next_word"><param name="Local" value="html/input.html#fn-input_next_word"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_right"><param name="Local" value="html/input.html#fn-input_right"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_set_mode"><param name="Local" value="html/input.html#fn-input_set_mode"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_to_end"><param name="Local" value="html/input.html#fn-input_to_end"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="input_to_start"><param name="Local" value="html/input.html#fn-input_to_start"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_ARRAY"><param name="Local" value="html/confc.html#macro-JSON_ARRAY"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_array_t"><param name="Local" value="html/confc.html#type-json_array_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_BOOLEAN"><param name="Local" value="html/confc.html#macro-JSON_BOOLEAN"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_boolean_t"><param name="Local" value="html/confc.html#type-json_boolean_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_FLOAT"><param name="Local" value="html/confc.html#macro-JSON_FLOAT"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_float_t"><param name="Local" value="html/confc.html#type-json_float_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_INTEGER"><param name="Local" value="html/confc.html#macro-JSON_INTEGER"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_integer_t"><param name="Local" value="html/confc.html#type-json_integer_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_load"><param name="Local" value="html/confc.html#fn-json_load"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_load_from_memory"><param name="Local" value="html/confc.html#fn-json_load_from_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_NULL"><param name="Local" value="html/confc.html#macro-JSON_NULL"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_OBJECT"><param name="Local" value="html/confc.html#macro-JSON_OBJECT"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_object_t"><param name="Local" value="html/confc.html#type-json_object_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_pair_t"><param name="Local" value="html/confc.html#type-json_pair_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="JSON_STRING"><param name="Local" value="html/confc.html#macro-JSON_STRING"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_string_t"><param name="Local" value="html/confc.html#type-json_string_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_t"><param name="Local" value="html/confc.html#type-json_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_type_t"><param name="Local" value="html/confc.html#type-json_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_write"><param name="Local" value="html/confc.html#fn-json_write"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="json_write_to_memory"><param name="Local" value="html/confc.html#fn-json_write_to_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_at"><param name="Local" value="html/rbtree.html#fn-rbtree_at"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_clear"><param name="Local" value="html/rbtree.html#fn-rbtree_clear"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_cmp_func"><param name="Local" value="html/rbtree.html#type-rbtree_cmp_func"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_erase"><param name="Local" value="html/rbtree.html#fn-rbtree_erase"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_find"><param name="Local" value="html/rbtree.html#fn-rbtree_find"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_init"><param name="Local" value="html/rbtree.html#fn-rbtree_init"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_insert"><param name="Local" value="html/rbtree.html#fn-rbtree_insert"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_key_t"><param name="Local" value="html/rbtree.html#macro-rbtree_key_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_node_t"><param name="Local" value="html/rbtree.html#type-rbtree_node_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_size"><param name="Local" value="html/rbtree.html#fn-rbtree_size"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="rbtree_t"><param name="Local" value="html/rbtree.html#type-rbtree_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_ARRAY"><param name="Local" value="html/confc.html#macro-TOML_ARRAY"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_ARRAY_OF_TABLES"><param name="Local" value="html/confc.html#macro-TOML_ARRAY_OF_TABLES"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_array_t"><param name="Local" value="html/confc.html#type-toml_array_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_BOOLEAN"><param name="Local" value="html/confc.html#macro-TOML_BOOLEAN"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_boolean_t"><param name="Local" value="html/confc.html#type-toml_boolean_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_DATETIME"><param name="Local" value="html/confc.html#macro-TOML_DATETIME"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_datetime_t"><param name="Local" value="html/confc.html#type-toml_datetime_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_FLOAT"><param name="Local" value="html/confc.html#macro-TOML_FLOAT"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_float_t"><param name="Local" value="html/confc.html#type-toml_float_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_INTEGER"><param name="Local" value="html/confc.html#macro-TOML_INTEGER"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_integer_t"><param name="Local" value="html/confc.html#type-toml_integer_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_load"><param name="Local" value="html/confc.html#fn-toml_load"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_load_from_memory"><param name="Local" value="html/confc.html#fn-toml_load_from_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_pair_t"><param name="Local" value="html/confc.html#type-toml_pair_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_STRING"><param name="Local" value="html/confc.html#macro-TOML_STRING"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_string_t"><param name="Local" value="html/confc.html#type-toml_string_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_t"><param name="Local" value="html/confc.html#type-toml_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="TOML_TABLE"><param name="Local" value="html/confc.html#macro-TOML_TABLE"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_table_t"><param name="Local" value="html/confc.html#type-toml_table_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_type_t"><param name="Local" value="html/confc.html#type-toml_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="toml_write"><param name="Local" value="html/confc.html#fn-toml_write"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_BOOLEAN"><param name="Local" value="html/confc.html#macro-YAML_BOOLEAN"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_boolean_t"><param name="Local" value="html/confc.html#type-yaml_boolean_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_FLOAT"><param name="Local" value="html/confc.html#macro-YAML_FLOAT"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_float_t"><param name="Local" value="html/confc.html#type-yaml_float_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_INTEGER"><param name="Local" value="html/confc.html#macro-YAML_INTEGER"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_integer_t"><param name="Local" value="html/confc.html#type-yaml_integer_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_load"><param name="Local" value="html/confc.html#fn-yaml_load"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_load_from_memory"><param name="Local" value="html/confc.html#fn-yaml_load_from_memory"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_MAPPING"><param name="Local" value="html/confc.html#macro-YAML_MAPPING"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_mapping_t"><param name="Local" value="html/confc.html#type-yaml_mapping_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_NULL"><param name="Local" value="html/confc.html#macro-YAML_NULL"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_pair_t"><param name="Local" value="html/confc.html#type-yaml_pair_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_SEQUENCE"><param name="Local" value="html/confc.html#macro-YAML_SEQUENCE"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_sequence_t"><param name="Local" value="html/confc.html#type-yaml_sequence_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="YAML_STRING"><param name="Local" value="html/confc.html#macro-YAML_STRING"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_string_t"><param name="Local" value="html/confc.html#type-yaml_string_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_t"><param name="Local" value="html/confc.html#type-yaml_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_type_t"><param name="Local" value="html/confc.html#type-yaml_type_t"></OBJECT>
-<LI><OBJECT type="text/sitemap"><param name="Name" value="yaml_write"><param name="Local" value="html/confc.html#fn-yaml_write"></OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="add_history">
+<param name="Local" value="html/input/add_history.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc.h - INI / TOML / YAML / JSON">
+<param name="Local" value="html/confc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_add_pair">
+<param name="Local" value="html/confc/confc_add_pair.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_array_t">
+<param name="Local" value="html/confc/confc_array_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_boolean_t">
+<param name="Local" value="html/confc/confc_boolean_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_cache_t">
+<param name="Local" value="html/confc/confc_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_datetime_t">
+<param name="Local" value="html/confc/confc_datetime_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_find_path">
+<param name="Local" value="html/confc/confc_ex_find_path.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_parse_esc">
+<param name="Local" value="html/confc/confc_ex_parse_esc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_parse_esc_all">
+<param name="Local" value="html/confc/confc_ex_parse_esc_all.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_parse_esc_unicode">
+<param name="Local" value="html/confc/confc_ex_parse_esc_unicode.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_str_to_date">
+<param name="Local" value="html/confc/confc_ex_str_to_date.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_str_to_float">
+<param name="Local" value="html/confc/confc_ex_str_to_float.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_ex_str_to_int">
+<param name="Local" value="html/confc/confc_ex_str_to_int.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_find">
+<param name="Local" value="html/confc/confc_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_find_path">
+<param name="Local" value="html/confc/confc_find_path.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_float_t">
+<param name="Local" value="html/confc/confc_float_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_from_ini">
+<param name="Local" value="html/confc/confc_from_ini.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_from_qjson">
+<param name="Local" value="html/confc/confc_from_qjson.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_integer_t">
+<param name="Local" value="html/confc/confc_integer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_is_null">
+<param name="Local" value="html/confc/confc_is_null.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_lookup_table">
+<param name="Local" value="html/confc/confc_lookup_table.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_pair_t">
+<param name="Local" value="html/confc/confc_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_parse_esc">
+<param name="Local" value="html/confc/confc_parse_esc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_parse_esc_all">
+<param name="Local" value="html/confc/confc_parse_esc_all.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_parse_esc_unicode">
+<param name="Local" value="html/confc/confc_parse_esc_unicode.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="CONFC_POSIX_IO">
+<param name="Local" value="html/confc/CONFC_POSIX_IO.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_str_to_date">
+<param name="Local" value="html/confc/confc_str_to_date.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_str_to_float">
+<param name="Local" value="html/confc/confc_str_to_float.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_str_to_int">
+<param name="Local" value="html/confc/confc_str_to_int.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_string_t">
+<param name="Local" value="html/confc/confc_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_t">
+<param name="Local" value="html/confc/confc_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_table_t">
+<param name="Local" value="html/confc/confc_table_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_take_boolean">
+<param name="Local" value="html/confc/confc_take_boolean.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_take_float">
+<param name="Local" value="html/confc/confc_take_float.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_take_integer">
+<param name="Local" value="html/confc/confc_take_integer.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_take_string">
+<param name="Local" value="html/confc/confc_take_string.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_type_t">
+<param name="Local" value="html/confc/confc_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_unload">
+<param name="Local" value="html/confc/confc_unload.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_write_json">
+<param name="Local" value="html/confc/confc_write_json.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_write_json_to_memory">
+<param name="Local" value="html/confc/confc_write_json_to_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_write_toml">
+<param name="Local" value="html/confc/confc_write_toml.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_write_yaml">
+<param name="Local" value="html/confc/confc_write_yaml.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_add">
+<param name="Local" value="html/darray/da_add.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_add_loc">
+<param name="Local" value="html/darray/da_add_loc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_add_loc_range">
+<param name="Local" value="html/darray/da_add_loc_range.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_add_range">
+<param name="Local" value="html/darray/da_add_range.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_clear">
+<param name="Local" value="html/darray/da_clear.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_del">
+<param name="Local" value="html/darray/da_del.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_fake_clear">
+<param name="Local" value="html/darray/da_fake_clear.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_fake_pop">
+<param name="Local" value="html/darray/da_fake_pop.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_init">
+<param name="Local" value="html/darray/da_init.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_pop">
+<param name="Local" value="html/darray/da_pop.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_resize">
+<param name="Local" value="html/darray/da_resize.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="darray.h - dynamic array">
+<param name="Local" value="html/darray.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="darray_t">
+<param name="Local" value="html/darray/darray_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_attribute_t">
+<param name="Local" value="html/markuplang/html_attribute_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_element_t">
+<param name="Local" value="html/markuplang/html_element_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_load">
+<param name="Local" value="html/markuplang/html_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_load_from">
+<param name="Local" value="html/markuplang/html_load_from.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_t">
+<param name="Local" value="html/markuplang/html_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_type_t">
+<param name="Local" value="html/markuplang/html_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="html_unload">
+<param name="Local" value="html/markuplang/html_unload.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="IN_NO_ECHO">
+<param name="Local" value="html/input/IN_NO_ECHO.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="IN_NO_HANDLE_CHAR">
+<param name="Local" value="html/input/IN_NO_HANDLE_CHAR.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="INI">
+<param name="Local" value="html/confc/group-ini.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_add_pair">
+<param name="Local" value="html/confc/ini_add_pair.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_add_section">
+<param name="Local" value="html/confc/ini_add_section.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_cache_t">
+<param name="Local" value="html/confc/ini_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_cache_trim">
+<param name="Local" value="html/confc/ini_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_del_pair">
+<param name="Local" value="html/confc/ini_del_pair.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_del_pair_from_section">
+<param name="Local" value="html/confc/ini_del_pair_from_section.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_del_section">
+<param name="Local" value="html/confc/ini_del_section.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_find">
+<param name="Local" value="html/confc/ini_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_find_with_cache">
+<param name="Local" value="html/confc/ini_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_free_cache">
+<param name="Local" value="html/confc/ini_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_init_cache">
+<param name="Local" value="html/confc/ini_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_load">
+<param name="Local" value="html/confc/ini_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_load_from_memory">
+<param name="Local" value="html/confc/ini_load_from_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_lookup">
+<param name="Local" value="html/confc/ini_lookup.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_lookup_from_section">
+<param name="Local" value="html/confc/ini_lookup_from_section.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_lookup_section">
+<param name="Local" value="html/confc/ini_lookup_section.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_pair_t">
+<param name="Local" value="html/confc/ini_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_section_t">
+<param name="Local" value="html/confc/ini_section_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_t">
+<param name="Local" value="html/confc/ini_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_unload">
+<param name="Local" value="html/confc/ini_unload.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_write">
+<param name="Local" value="html/confc/ini_write.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_write_fd">
+<param name="Local" value="html/confc/ini_write_fd.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_write_to_memory">
+<param name="Local" value="html/confc/ini_write_to_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input">
+<param name="Local" value="html/input/input.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input.h - terminal input">
+<param name="Local" value="html/input.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_add_history">
+<param name="Local" value="html/input/input_add_history.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_backspace">
+<param name="Local" value="html/input/input_backspace.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_basic">
+<param name="Local" value="html/input/input_basic.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_buffer_t">
+<param name="Local" value="html/input/input_buffer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_clear">
+<param name="Local" value="html/input/input_clear.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_clear_last_word">
+<param name="Local" value="html/input/input_clear_last_word.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_clear_left">
+<param name="Local" value="html/input/input_clear_left.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_clear_right">
+<param name="Local" value="html/input/input_clear_right.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_delete">
+<param name="Local" value="html/input/input_delete.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_init">
+<param name="Local" value="html/input/input_init.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_insert">
+<param name="Local" value="html/input/input_insert.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_key_config_t">
+<param name="Local" value="html/input/input_key_config_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_key_func">
+<param name="Local" value="html/input/input_key_func.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_last_history">
+<param name="Local" value="html/input/input_last_history.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_last_word">
+<param name="Local" value="html/input/input_last_word.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_left">
+<param name="Local" value="html/input/input_left.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_next_history">
+<param name="Local" value="html/input/input_next_history.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_next_word">
+<param name="Local" value="html/input/input_next_word.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_right">
+<param name="Local" value="html/input/input_right.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_set_mode">
+<param name="Local" value="html/input/input_set_mode.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_to_end">
+<param name="Local" value="html/input/input_to_end.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="input_to_start">
+<param name="Local" value="html/input/input_to_start.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON">
+<param name="Local" value="html/confc/group-json.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_ARRAY">
+<param name="Local" value="html/confc/JSON_ARRAY.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_array_t">
+<param name="Local" value="html/confc/json_array_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_BOOLEAN">
+<param name="Local" value="html/confc/JSON_BOOLEAN.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_boolean_t">
+<param name="Local" value="html/confc/json_boolean_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_cache_t">
+<param name="Local" value="html/confc/json_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_cache_trim">
+<param name="Local" value="html/confc/json_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_find_with_cache">
+<param name="Local" value="html/confc/json_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_FLOAT">
+<param name="Local" value="html/confc/JSON_FLOAT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_float_t">
+<param name="Local" value="html/confc/json_float_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_free_cache">
+<param name="Local" value="html/confc/json_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_init_cache">
+<param name="Local" value="html/confc/json_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_INTEGER">
+<param name="Local" value="html/confc/JSON_INTEGER.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_integer_t">
+<param name="Local" value="html/confc/json_integer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_load">
+<param name="Local" value="html/confc/json_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_load_from_memory">
+<param name="Local" value="html/confc/json_load_from_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_NULL">
+<param name="Local" value="html/confc/JSON_NULL.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_OBJECT">
+<param name="Local" value="html/confc/JSON_OBJECT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_object_t">
+<param name="Local" value="html/confc/json_object_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_pair_t">
+<param name="Local" value="html/confc/json_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="JSON_STRING">
+<param name="Local" value="html/confc/JSON_STRING.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_string_t">
+<param name="Local" value="html/confc/json_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_t">
+<param name="Local" value="html/confc/json_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_type_t">
+<param name="Local" value="html/confc/json_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_write">
+<param name="Local" value="html/confc/json_write.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="json_write_to_memory">
+<param name="Local" value="html/confc/json_write_to_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="markuplang.h - HTML parser">
+<param name="Local" value="html/markuplang.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson.h - in-place JSON">
+<param name="Local" value="html/qjson.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_array_t">
+<param name="Local" value="html/qjson/qjson_array_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_boolean_t">
+<param name="Local" value="html/qjson/qjson_boolean_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_cache_t">
+<param name="Local" value="html/qjson/qjson_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_cache_trim">
+<param name="Local" value="html/qjson/qjson_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_find">
+<param name="Local" value="html/qjson/qjson_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_find_with_cache">
+<param name="Local" value="html/qjson/qjson_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_float_t">
+<param name="Local" value="html/qjson/qjson_float_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_free_cache">
+<param name="Local" value="html/qjson/qjson_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_init_cache">
+<param name="Local" value="html/qjson/qjson_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_integer_t">
+<param name="Local" value="html/qjson/qjson_integer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_load">
+<param name="Local" value="html/qjson/qjson_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_object_t">
+<param name="Local" value="html/qjson/qjson_object_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_pair_t">
+<param name="Local" value="html/qjson/qjson_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_string_t">
+<param name="Local" value="html/qjson/qjson_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_t">
+<param name="Local" value="html/qjson/qjson_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_type_t">
+<param name="Local" value="html/qjson/qjson_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="qjson_unload">
+<param name="Local" value="html/qjson/qjson_unload.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree.h - red-black tree">
+<param name="Local" value="html/rbtree.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_at">
+<param name="Local" value="html/rbtree/rbtree_at.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_clear">
+<param name="Local" value="html/rbtree/rbtree_clear.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_cmp_func">
+<param name="Local" value="html/rbtree/rbtree_cmp_func.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_erase">
+<param name="Local" value="html/rbtree/rbtree_erase.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_find">
+<param name="Local" value="html/rbtree/rbtree_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_init">
+<param name="Local" value="html/rbtree/rbtree_init.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_insert">
+<param name="Local" value="html/rbtree/rbtree_insert.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_key_t">
+<param name="Local" value="html/rbtree/rbtree_key_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_node_t">
+<param name="Local" value="html/rbtree/rbtree_node_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_size">
+<param name="Local" value="html/rbtree/rbtree_size.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="rbtree_t">
+<param name="Local" value="html/rbtree/rbtree_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="readline">
+<param name="Local" value="html/input/readline.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML">
+<param name="Local" value="html/confc/group-toml.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_ARRAY">
+<param name="Local" value="html/confc/TOML_ARRAY.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_ARRAY_OF_TABLES">
+<param name="Local" value="html/confc/TOML_ARRAY_OF_TABLES.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_array_t">
+<param name="Local" value="html/confc/toml_array_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_BOOLEAN">
+<param name="Local" value="html/confc/TOML_BOOLEAN.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_boolean_t">
+<param name="Local" value="html/confc/toml_boolean_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_cache_t">
+<param name="Local" value="html/confc/toml_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_cache_trim">
+<param name="Local" value="html/confc/toml_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_DATETIME">
+<param name="Local" value="html/confc/TOML_DATETIME.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_datetime_t">
+<param name="Local" value="html/confc/toml_datetime_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_find_with_cache">
+<param name="Local" value="html/confc/toml_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_FLOAT">
+<param name="Local" value="html/confc/TOML_FLOAT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_float_t">
+<param name="Local" value="html/confc/toml_float_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_free_cache">
+<param name="Local" value="html/confc/toml_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_init_cache">
+<param name="Local" value="html/confc/toml_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_INTEGER">
+<param name="Local" value="html/confc/TOML_INTEGER.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_integer_t">
+<param name="Local" value="html/confc/toml_integer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_load">
+<param name="Local" value="html/confc/toml_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_load_from_memory">
+<param name="Local" value="html/confc/toml_load_from_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_pair_t">
+<param name="Local" value="html/confc/toml_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_STRING">
+<param name="Local" value="html/confc/TOML_STRING.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_string_t">
+<param name="Local" value="html/confc/toml_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_t">
+<param name="Local" value="html/confc/toml_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_TABLE">
+<param name="Local" value="html/confc/TOML_TABLE.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_table_t">
+<param name="Local" value="html/confc/toml_table_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_type_t">
+<param name="Local" value="html/confc/toml_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_write">
+<param name="Local" value="html/confc/toml_write.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="Utilities">
+<param name="Local" value="html/confc/group-util.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML">
+<param name="Local" value="html/confc/group-yaml.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_BOOLEAN">
+<param name="Local" value="html/confc/YAML_BOOLEAN.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_boolean_t">
+<param name="Local" value="html/confc/yaml_boolean_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_cache_t">
+<param name="Local" value="html/confc/yaml_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_cache_trim">
+<param name="Local" value="html/confc/yaml_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_find_with_cache">
+<param name="Local" value="html/confc/yaml_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_FLOAT">
+<param name="Local" value="html/confc/YAML_FLOAT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_float_t">
+<param name="Local" value="html/confc/yaml_float_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_free_cache">
+<param name="Local" value="html/confc/yaml_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_init_cache">
+<param name="Local" value="html/confc/yaml_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_INTEGER">
+<param name="Local" value="html/confc/YAML_INTEGER.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_integer_t">
+<param name="Local" value="html/confc/yaml_integer_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_load">
+<param name="Local" value="html/confc/yaml_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_load_from_memory">
+<param name="Local" value="html/confc/yaml_load_from_memory.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_MAPPING">
+<param name="Local" value="html/confc/YAML_MAPPING.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_mapping_t">
+<param name="Local" value="html/confc/yaml_mapping_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_NULL">
+<param name="Local" value="html/confc/YAML_NULL.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_pair_t">
+<param name="Local" value="html/confc/yaml_pair_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_SEQUENCE">
+<param name="Local" value="html/confc/YAML_SEQUENCE.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_sequence_t">
+<param name="Local" value="html/confc/yaml_sequence_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_STRING">
+<param name="Local" value="html/confc/YAML_STRING.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_string_t">
+<param name="Local" value="html/confc/yaml_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_t">
+<param name="Local" value="html/confc/yaml_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_type_t">
+<param name="Local" value="html/confc/yaml_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_write">
+<param name="Local" value="html/confc/yaml_write.html">
+</OBJECT>
 </UL>
 </BODY></HTML>

@@ -1,0 +1,24 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_ex_find_path</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_ex_find_path</div>
+<h1>confc_ex_find_path</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:51</code></p>
+<p>同 confc_find_path，另外可以按文件类型筛选，并报告命中的是 path 里的哪一项。</p>
+<pre class="language-c"><code>char *confc_ex_find_path(const char *path, const char *target, char **start, int type);</code></pre>
+<h2>参数</h2>
+<h3>path <span class="dir">in</span></h3>
+<p>':' 分隔的目录列表</p>
+<h3>target <span class="dir">in</span></h3>
+<p>要查找的文件名</p>
+<h3>start <span class="dir">out</span></h3>
+<p>命中时指向 path 中那个路径项的起点；未命中、target 本身是绝对路径时为 NULL；可以传 NULL</p>
+<h3>type <span class="dir">in</span></h3>
+<p>类型/权限位掩码：要求 (st_mode &amp; type) == type，0 表示不检查（只要求可读）。例如 S_IFREG 只要普通文件， S_IFREG|S_IXUSR 要求普通文件且属主可执行；常量来自 &lt;sys/stat.h&gt;（glibc 下 -std=c99 可能还要 _DEFAULT_SOURCE，也可以直接写 0100000 / 0100000|0100 这样的八进制数）</p>
+<h2>返回值</h2>
+<p>malloc 出来的完整路径，由调用者 free；找不到返回 NULL</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

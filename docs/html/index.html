@@ -4,32 +4,32 @@
 <title>CDS Reference</title>
 <link rel="stylesheet" href="style.css">
 </head><body>
-<div class="topbar"><div class="topbar-inner"><a class="brand" href="index.html">CDS</a><span class="toplinks"><a href="confc.html">confc.h</a><a href="darray.html">darray.h</a><a href="input.html">input.h</a><a href="rbtree.html">rbtree.h</a><a href="markuplang.html">markuplang.h</a></span></div></div>
-<div class="wrap">
-<div class="pagehead">
 <h1>CDS 参考手册</h1>
 <p class="lead">一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。</p>
 <ul class="tips">
-<li>五个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
+<li>六个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
 <li>一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。</li>
 <li>与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。</li>
 </ul>
-</div>
-<div class="intro"><h2>模块</h2>
-<table class="page-list"><tr><th>头文件</th><th>内容</th><th>规模</th></tr>
-<tr><td class="name-cell"><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON 配置解析</td><td>41 个类型 · 53 个函数 · 23 个宏</td></tr>
-<tr><td class="name-cell"><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>11 个函数 · 1 个宏</td></tr>
-<tr><td class="name-cell"><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 20 个函数 · 2 个宏</td></tr>
-<tr><td class="name-cell"><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
-<tr><td class="name-cell"><a href="markuplang.html">markuplang.h</a></td><td>HTML 文档和片段解析</td><td>4 个类型 · 3 个函数</td></tr>
-</table></div>
-<div class="intro"><h2>快速开始</h2>
-<pre class="code">/* 只在一个 .c 文件里定义实现 */
+<h2>模块</h2>
+<table class="symbol-table"><tr><th>头文件</th><th>内容</th><th>规模</th></tr>
+<tr><td><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON 配置解析</td><td>46 个类型 · 70 个函数 · 23 个宏</td></tr>
+<tr><td><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>11 个函数 · 1 个宏</td></tr>
+<tr><td><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 22 个函数 · 2 个宏</td></tr>
+<tr><td><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
+<tr><td><a href="markuplang.html">markuplang.h</a></td><td>HTML 文档和片段解析</td><td>4 个类型 · 3 个函数</td></tr>
+<tr><td><a href="qjson.html">qjson.h</a></td><td>原地解析 JSON</td><td>10 个类型 · 7 个函数</td></tr>
+</table>
+<h2>快速开始</h2>
+<pre class="language-c"><code>/* 只在一个 .c 文件里定义实现 */
 #define DARRAY_IMPLEMENTATION
 #include "darray.h"
 
 #define RBTREE_IMPLEMENTATION
 #include "rbtree.h"
+
+#define QJSON_IMPLEMENTATION
+#include "qjson.h"
 
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
@@ -39,8 +39,7 @@
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"
-</pre>
+</code></pre>
 <p>其它源文件只需要 <code>#include</code> 对应的头文件；实现宏只能在一个 .c 文件里定义。</p>
-</div>
-<div class="footer">由 tools/docgen/gen_docs.py 生成</div>
-</div></body></html>
+<div class="footer">由 tools/docgen/gen_docs.py 生成；打开任意函数或结构体页面查看详情。</div>
+</body></html>

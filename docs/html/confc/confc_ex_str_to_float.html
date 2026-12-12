@@ -1,0 +1,25 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_ex_str_to_float</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_ex_str_to_float</div>
+<h1>confc_ex_str_to_float</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:158</code></p>
+<p>把字符串转成 double。</p>
+<pre class="language-c"><code>double confc_ex_str_to_float(const char *str, size_t *n, int *error, int strict);</code></pre>
+<h2>说明</h2><p>strict=0 按 C 规则：strtod 的写法（含 inf/nan、十六进制浮点），末尾可以跟 f/F/l/L。strict=1 按 TOML 规则：允许 inf/nan，数字之间允许下划线，没有后缀、没有十六进制浮点。</p>
+<h2>参数</h2>
+<h3>str <span class="dir">in</span></h3>
+<p>输入字符串</p>
+<h3>n <span class="dir">out</span></h3>
+<p>消费的字符数；可以传 NULL</p>
+<h3>error <span class="dir">out</span></h3>
+<p>0 正常；1 解析完还有剩余字符；2 没能解析出完整值；可以传 NULL</p>
+<h3>strict <span class="dir">in</span></h3>
+<p>非 0 表示启用 TOML 规则</p>
+<h2>返回值</h2>
+<p>解析出的浮点数（error 为 2 时返回已经解析到的部分）</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

@@ -1,0 +1,22 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>html_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../markuplang.html">markuplang.h</a> / html_t</div>
+<h1>html_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../markuplang.html">markuplang.h</a> · 定义于 <code>markuplang.h:28</code></p>
+<p>HTML 解析结果。elements 和 size 描述按源码顺序排列的根节点，可同时包含元素和文本。</p>
+<pre class="language-c"><code>typedef struct html_t {
+    html_element_t *elements;  /* 有序根节点，可混合元素和文本。 */
+    size_t size;
+} html_t;</code></pre>
+<h2>成员</h2>
+<h3>elements</h3>
+<p class="member-type"><code>html_element_t *</code></p>
+<p>有序根节点，可混合元素和文本。</p>
+<h3>size</h3>
+<p class="member-type"><code>size_t</code></p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../markuplang.html">markuplang.h</a></div>
+</body></html>

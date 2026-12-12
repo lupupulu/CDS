@@ -1,0 +1,102 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>input_buffer_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../input.html">input.h</a> / input_buffer_t</div>
+<h1>input_buffer_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../input.html">input.h</a> · 定义于 <code>input.h:20</code></p>
+<p>一次输入会话的缓冲区与状态。由 input_init 初始化、input_clear 释放。</p>
+<pre class="language-c"><code>typedef struct input_buffer_t {
+    struct { char *arr; size_t size, real } data;  /* 当前行：size 不含结尾 '\0'，arr[size] 始终为 '\0' */
+    struct { char **arr; size_t size, real } history;  /* 历史条目：每条都是 malloc 出来的字符串，归本缓冲区所有 */
+    int in;  /* 输入 fd，默认 0(stdin) */
+    int out;  /* 回显 fd，默认 1(stdout) */
+    size_t pos;  /* 光标在 data 里的字节偏移 */
+    size_t arrange_pos;  /* echobuf 里已暂存、尚未写出的字节数 */
+    size_t history_pos;  /* 历史游标，等于 history.size 表示停在当前行 */
+    size_t limit;  /* 输入长度上限，0 表示不限制 */
+    size_t echowidth;  /* prompt 的显示宽度，供跨行回退定位用 */
+    size_t echobuf_size;  /* echobuf 容量，0 表示不暂存、直接写出 */
+    const char *prompt;  /* 提示串，input 开始时回显；可为 NULL */
+    input_key_config_t *config;  /* 按键表，NULL 表示用内置默认表 */
+    size_t config_size;
+    char *echobuf;  /* 回显暂存缓冲，由 input 按需分配、input_clear 释放 */
+    int pending;  /* 预读但未被按键序列消费的字节，-1 表示无 */
+    unsigned now_is_buffer:1;  /* 当前行是否尚未作为临时历史条目压栈 */
+    unsigned done:1;  /* 本次 input 是否读完整行（stream 暂停时为 0） */
+    unsigned stream:1;  /* 处理完当前可读输入就返回，不阻塞等待新字节 */
+    unsigned echo:1;  /* 是否回显 */
+    unsigned limit_count:1;  /* limit 按字符数而非字节数计 */
+    unsigned auto_terminal:1;  /* input 前后自动切换终端 raw/正常模式 */
+    unsigned no_handle_char:1;  /* 不做按键分发，读到的字节原样插入 */
+} input_buffer_t;</code></pre>
+<h2>成员</h2>
+<h3>data</h3>
+<p class="member-type"><code>struct { char *arr; size_t size, real }</code></p>
+<p>当前行：size 不含结尾 '\0'，arr[size] 始终为 '\0'</p>
+<h3>history</h3>
+<p class="member-type"><code>struct { char **arr; size_t size, real }</code></p>
+<p>历史条目：每条都是 malloc 出来的字符串，归本缓冲区所有</p>
+<h3>in</h3>
+<p class="member-type"><code>int</code></p>
+<p>输入 fd，默认 0(stdin)</p>
+<h3>out</h3>
+<p class="member-type"><code>int</code></p>
+<p>回显 fd，默认 1(stdout)</p>
+<h3>pos</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>光标在 data 里的字节偏移</p>
+<h3>arrange_pos</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>echobuf 里已暂存、尚未写出的字节数</p>
+<h3>history_pos</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>历史游标，等于 history.size 表示停在当前行</p>
+<h3>limit</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>输入长度上限，0 表示不限制</p>
+<h3>echowidth</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>prompt 的显示宽度，供跨行回退定位用</p>
+<h3>echobuf_size</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>echobuf 容量，0 表示不暂存、直接写出</p>
+<h3>prompt</h3>
+<p class="member-type"><code>const char *</code></p>
+<p>提示串，input 开始时回显；可为 NULL</p>
+<h3>config</h3>
+<p class="member-type"><code>input_key_config_t *</code></p>
+<p>按键表，NULL 表示用内置默认表</p>
+<h3>config_size</h3>
+<p class="member-type"><code>size_t</code></p>
+<h3>echobuf</h3>
+<p class="member-type"><code>char *</code></p>
+<p>回显暂存缓冲，由 input 按需分配、input_clear 释放</p>
+<h3>pending</h3>
+<p class="member-type"><code>int</code></p>
+<p>预读但未被按键序列消费的字节，-1 表示无</p>
+<h3>now_is_buffer:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>当前行是否尚未作为临时历史条目压栈</p>
+<h3>done:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>本次 input 是否读完整行（stream 暂停时为 0）</p>
+<h3>stream:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>处理完当前可读输入就返回，不阻塞等待新字节</p>
+<h3>echo:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>是否回显</p>
+<h3>limit_count:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>limit 按字符数而非字节数计</p>
+<h3>auto_terminal:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>input 前后自动切换终端 raw/正常模式</p>
+<h3>no_handle_char:1</h3>
+<p class="member-type"><code>unsigned</code></p>
+<p>不做按键分发，读到的字节原样插入</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../input.html">input.h</a></div>
+</body></html>

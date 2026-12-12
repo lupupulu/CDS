@@ -2,7 +2,7 @@
 # 必须在仓库根目录运行 doxygen（Makefile 已保证）。
 PROJECT_NAME           = CDS
 OUTPUT_DIRECTORY       = build/docgen
-INPUT                  = confc.h darray.h input.h rbtree.h markuplang.h
+INPUT                  = confc.h darray.h input.h rbtree.h markuplang.h qjson.h
 FILE_PATTERNS          = *.h
 RECURSIVE              = NO
 
@@ -20,7 +20,7 @@ EXTRACT_LOCAL_CLASSES  = NO
 HIDE_UNDOC_MEMBERS     = NO
 HIDE_UNDOC_CLASSES     = NO
 
-ENABLE_PREPROCESSING   = YES
+ENABLE_PREPROCESSING   = NO
 MACRO_EXPANSION        = NO
 SEARCH_INCLUDES        = NO
 INPUT_ENCODING         = UTF-8

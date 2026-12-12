@@ -4,7 +4,8 @@
 #   make libs       同上
 #   make static     只编译 libcds.a
 #   make shared     只编译 libcds.so
-#   make docs       生成 HTML 和 CHM 工程文件
+#   make docs       生成 HTML 并编译 docs/CDS.chm
+#   make html       只生成 HTML 和 CHM 工程文件
 #   make chm        生成 HTML 后编译 docs/CDS.chm
 #   make clean      删除库文件、docs/ 和 build/
 #
@@ -43,21 +44,17 @@ CHMCMD_PATH := $(CHMCMD)
 endif
 CHMCMD_PATH := $(abspath $(CHMCMD_PATH))
 
-HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h
+HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
 DOC_DIR  := docs
-HTML_DIR := $(DOC_DIR)/html
 XML_DIR  := build/docgen/xml
 STAMP    := $(DOC_DIR)/.docs.stamp
 CHM      := $(DOC_DIR)/CDS.chm
-
-HTML_PAGES := $(HTML_DIR)/index.html $(HTML_DIR)/style.css \
-	$(addprefix $(HTML_DIR)/,confc.html darray.html input.html rbtree.html markuplang.html)
 
 DOXYFILE := tools/docgen/Doxyfile
 DOCGEN   := tools/docgen/gen_docs.py
 NOTES    := tools/docgen/notes.toml
 
-.PHONY: all libs static shared docs chm clean help
+.PHONY: all libs static shared docs html chm clean help
 
 all: libs
 
@@ -84,12 +81,13 @@ help:
 	@echo "make libs   同上"
 	@echo "make static 只编译 libcds.a"
 	@echo "make shared 只编译 libcds.so"
-	@echo "make docs   生成 HTML 和 CHM 工程文件"
+	@echo "make docs   生成 HTML 并编译 docs/CDS.chm"
+	@echo "make html   只生成 HTML 和 CHM 工程文件"
 	@echo "make chm    生成 HTML 后编译 docs/CDS.chm"
 	@echo "make clean  删除库文件、docs/ 和 build/"
 	@echo "CHMCMD=/path/to/chmcmd 可指定 CHM 编译器"
 
-docs: $(STAMP)
+docs: $(CHM)
 
 # 一次生成全部 HTML、toc.hhc、cds.hhk、cds.hhp。
 $(STAMP): $(HEADERS) $(DOCGEN) $(NOTES) $(DOXYFILE)
@@ -102,12 +100,11 @@ $(STAMP): $(HEADERS) $(DOCGEN) $(NOTES) $(DOXYFILE)
 	$(PYTHON) $(DOCGEN) --xml $(XML_DIR) --out $(DOC_DIR) --notes $(NOTES) $(HEADERS)
 	@touch $@
 
-$(HTML_PAGES): | $(STAMP)
-	@test -f $@ || { echo "错误：$@ 不存在，请先运行 make docs"; exit 1; }
+html: $(STAMP)
 
 chm: $(CHM)
 
-$(CHM): $(STAMP) $(HTML_PAGES)
+$(CHM): $(STAMP)
 	@command -v $(CHMCMD) >/dev/null 2>&1 || { \
 		echo "错误：未找到 chmcmd（Free Pascal 的 CHM 编译器）"; \
 		echo "      安装 fp-utils 后重试，或用 CHMCMD=/path/to/chmcmd make 指定路径"; \

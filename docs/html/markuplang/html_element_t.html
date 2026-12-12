@@ -1,0 +1,39 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>html_element_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../markuplang.html">markuplang.h</a> / html_element_t</div>
+<h1>html_element_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../markuplang.html">markuplang.h</a> · 定义于 <code>markuplang.h:17</code></p>
+<p>树节点。元素节点用 tag、attr 和 size 保存标签及属性，用 content 和 content_size 保存有序子节点。文本节点使用 text。</p>
+<pre class="language-c"><code>typedef struct html_element_t {
+    char *tag;
+    html_attribute_t *attr;
+    size_t size;  /* 属性数 */
+    html_type_t type;
+    char *text;  /* HTML_STRING 节点。 */
+    struct html_element_t *content;  /* HTML_ELEMENTS 节点的有序子节点，可混合元素和文本。 */
+    size_t content_size;
+} html_element_t;</code></pre>
+<h2>成员</h2>
+<h3>tag</h3>
+<p class="member-type"><code>char *</code></p>
+<h3>attr</h3>
+<p class="member-type"><code>html_attribute_t *</code></p>
+<h3>size</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>属性数</p>
+<h3>type</h3>
+<p class="member-type"><code>html_type_t</code></p>
+<h3>text</h3>
+<p class="member-type"><code>char *</code></p>
+<p>HTML_STRING 节点。</p>
+<h3>content</h3>
+<p class="member-type"><code>struct html_element_t *</code></p>
+<p>HTML_ELEMENTS 节点的有序子节点，可混合元素和文本。</p>
+<h3>content_size</h3>
+<p class="member-type"><code>size_t</code></p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../markuplang.html">markuplang.h</a></div>
+</body></html>

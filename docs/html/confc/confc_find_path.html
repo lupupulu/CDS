@@ -1,0 +1,21 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_find_path</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_find_path</div>
+<h1>confc_find_path</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:35</code></p>
+<p>在以 ':' 分隔的 path 中查找可读的 target。</p>
+<pre class="language-c"><code>char *confc_find_path(const char *path, const char *target);</code></pre>
+<h2>说明</h2><p>每个路径项支持 ~、~用户名、$VAR_NAME 和 ${VAR} 展开；命中条件只是对当前用户可读（access(...,R_OK)），不判断文件类型；要按类型/权限筛选请用 confc_ex_find_path。</p>
+<h2>参数</h2>
+<h3>path <span class="dir">in</span></h3>
+<p>':' 分隔的目录列表</p>
+<h3>target <span class="dir">in</span></h3>
+<p>要查找的文件名；含 '/' 时按路径本身判断，不搜索 path</p>
+<h2>返回值</h2>
+<p>malloc 出来的完整路径，由调用者 free；找不到返回 NULL</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

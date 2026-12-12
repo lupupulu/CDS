@@ -1,0 +1,13 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_from_ini</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_from_ini</div>
+<h1>confc_from_ini</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:330</code></p>
+<p>把 INI 文档转成共用的树：每个段是一个子表（名字为空的根层除外，它的键直接放进根表），值一律是字符串（INI 没有类型，不做推断）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；file 为 NULL 或分配失败时 root 为 NULL。</p>
+<pre class="language-c"><code>confc_t confc_from_ini(const ini_t *file);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>

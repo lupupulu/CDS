@@ -7,7 +7,7 @@ title = 'CDS 参考手册'
 chm_title = 'CDS Reference'
 lead = '一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。'
 tips = [
-    '五个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
+    '六个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
     '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
     '与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。',
 ]
@@ -117,7 +117,7 @@ brief = 'TOML / YAML / JSON 共用的节点类型标签。所有具体节点结�
 brief = '表里的一条键值对。key 和 value 都归所在的 confc_table_t 所有。'
 
 [types.confc_string_t]
-brief = '字符串节点。str 由文档树拥有，不要单独 free。'
+brief = '字符串节点。str 是文档树拥有的文本，不要单独 free；size 是解码后的字节数，可含内嵌 NUL，不含末尾终止符。'
 
 [types.confc_integer_t]
 brief = '整数节点。'
@@ -336,6 +336,11 @@ brief = 'JSON 的类型标签，CONFC_TABLE 的别名。'
 
 [macros.CONFC_POSIX_IO]
 brief = 'POSIX 的 write() / ssize_t 是否可用：按 _WIN32 / __WIN32__ / WIN32 / __BEOS__ 推断，Windows 和 BeOS 上为 0，其余为 1。为 0 时 ini_write_fd 不参与编译；可以在包含头文件前自己定义它覆盖。'
+decl = '''#if defined(_WIN32)||defined(__WIN32__)||defined(WIN32)||defined(__BEOS__)
+#define CONFC_POSIX_IO 0
+#else
+#define CONFC_POSIX_IO 1
+#endif'''
 
 [macros.rbtree_key_t]
 brief = '声明一个 {key, value} 结构：rbtree_key_t(int,char *) kv; 是一个变量，typedef rbtree_key_t(int,char *) kv_t; 是一个类型。key 必须排在前面。'
@@ -633,3 +638,79 @@ brief = '按 cmp 的顺序取第 index 个节点（从 0 起）里那份键值�
 
 [functions.rbtree_clear]
 brief = '释放所有节点，root 置 NULL；ksize / vsize / cmp 保留，之后可以接着用。成功 0；t 为 NULL 返回 1。'
+
+
+# ---------- qjson ----------
+
+[headers.qjson]
+title = 'qjson.h'
+chm_label = 'qjson.h - in-place JSON'
+subtitle = '原地解析 JSON'
+lead = '在可写缓冲区里原地解析 JSON：字符串和键直接指向原缓冲区，转义原地解码，节点与容器单独分配。'
+tips = [
+    '在一个 .c 文件中定义 <code>QJSON_IMPLEMENTATION</code>；链接 libcds 时省略。',
+    '输入必须是以 NUL 结尾的可写文本；解析会原地解码，失败时输入也可能已被修改。',
+    '解析出的键和字符串借用输入缓冲区，<code>qjson_unload</code> 不释放它；卸载前保持缓冲区有效且不要修改。',
+    '对象按输入顺序保存，重复键保留；<code>qjson_find</code> 取最后一个匹配项。',
+    '在 qjson.h 前包含 rbtree.h 可启用 <code>qjson_cache_t</code> 缓存；在 confc.h 前包含 qjson.h 可用 <code>confc_from_qjson</code> 深拷贝。',
+]
+
+[types.qjson_type_t]
+brief = 'JSON 节点类型标签：null、字符串、整数、浮点、布尔、数组、对象。'
+
+[types.qjson_pair_t]
+brief = '对象里的一条键值对。key 指向输入缓冲区，key_size 是键的字节数（可含 NUL）；value 是单独分配的节点。'
+
+[types.qjson_string_t]
+brief = '字符串值。str 指向缓冲区里解码后的文本，size 是解码后的字节数（可含 NUL）；缓冲区归调用者。'
+
+[types.qjson_integer_t]
+brief = '整数值。'
+
+[types.qjson_float_t]
+brief = '浮点值。'
+
+[types.qjson_boolean_t]
+brief = '布尔值，v 为 0 或 1。'
+
+[types.qjson_array_t]
+brief = '数组，items 是节点指针数组。'
+
+[types.qjson_object_t]
+brief = '对象，pairs 按输入顺序保存；重复键保留，查找取最后一个。'
+
+[types.qjson_t]
+brief = '文档根；root 为 NULL 表示解析失败或空文档。'
+
+[functions.qjson_load]
+brief = '原地解析可写 JSON 文本。失败时 root 为 NULL，输入可能已被修改；返回的树借用输入缓冲区，用完 qjson_unload。'
+
+[functions.qjson_find]
+brief = '按点分路径查找，数组下标从 0 开始；对象重复键取最后一个；找不到返回 NULL。'
+
+[functions.qjson_unload]
+brief = '释放节点和容器，不释放调用者的输入缓冲区；参数可为 NULL。'
+
+[functions.confc_from_qjson]
+brief = '把 qjson 文档深拷贝成独立的 confc 树：键有序，重复键取最后一个；键含 NUL 或分配失败时返回空树。用 confc_unload 释放副本。'
+
+[functions.readline]
+brief = 'GNU readline 风格的包装（需定义 INPUT_READLINE_COMPAT）：用默认缓冲区读一行，prompt 可为 NULL；成功返回 malloc 出来的行，调用者 free；EOF 或读错误返回 NULL。'
+
+[functions.add_history]
+brief = '向默认缓冲区的历史追加一行（拷贝）。需定义 INPUT_READLINE_COMPAT；不要和真正的 libreadline 同时链接。'
+
+[types.qjson_cache_t]
+brief = 'qjson 查找缓存：红黑树 + 逻辑时钟 + 条目数上限 + 淘汰期限；条目借用文档里的节点。'
+
+[functions.qjson_init_cache]
+brief = '初始化缓存；capacity 是条目数上限，max_age 是多少次查找没被查过就淘汰，0 表示不限制。'
+
+[functions.qjson_find_with_cache]
+brief = '先查缓存，未命中再查文档并把结果记进缓存（没找到也记）；返回节点指针，找不到返回 NULL。'
+
+[functions.qjson_free_cache]
+brief = '释放缓存里的全部条目；缓存结构可以继续用，但重新查找前要重新 init。'
+
+[functions.qjson_cache_trim]
+brief = '清掉超过 max_age 没被查过的条目，返回删掉的条数。'

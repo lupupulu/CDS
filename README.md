@@ -17,6 +17,7 @@
    - 写出：`confc_write_toml` / `confc_write_yaml` / `confc_write_json(FILE *fp,confc_t *doc)`；JSON另有`confc_write_json_to_memory(confc_t *doc)`，返回malloc出来的字符串（调用者free），失败或根类型写不出去时返回NULL，内容和写到文件的一致。这四个函数还各有一个格式前缀的等价写法：`toml_write` / `yaml_write` / `json_write` / `json_write_to_memory`，直接转调对应的`confc_write_*`。目标格式表达不了的节点**直接跳过并记一条日志**（需`CONFC_DEBUG_OUTPUT`才看得到）：TOML没有null，YAML / JSON没有日期时间，JSON还写不了inf / nan。TOML的根必须是表，子表写成`[path]`、数组表写成`[[path]]`；YAML的字符串和键一律双引号包起来，免得被当成数字 / 布尔 / null
    - TOML 解析时，向内联表插入键值若分配失败，会丢弃整张内联表。写出时，构造表头路径若分配失败，会跳过该子表或数组表，继续写出同级表。开启 `CONFC_DEBUG_OUTPUT` 可查看错误日志。
    - ini可以转成共用的树：`confc_from_ini(&ini)`——每个段一个子表，根层的键直接放根表，值一律是字符串（INI没有类型）；结果持有自己的拷贝，用完`confc_unload(&doc)`
+   - `confc_string_t.size` 是解码后的字节数，包含内嵌 NUL，不含末尾终止符。JSON 的 `"a\u0000b"` 解码后占 3 字节，写出时按长度处理。手工构造节点也要填写 size。confc 的键使用 C 字符串，JSON 键含 NUL 时解析失败。
    - json的已知限制：嵌套最多256层；重复键保留最后一个；放不进`long`的整数按浮点保存；开头的UTF-8 BOM会被忽略
    - 带缓存的查找（可选）：要先`#include "rbtree.h"`再`#include "confc.h"`（直接使用时在同一个`.c`里定义`RBTREE_IMPLEMENTATION`，链接libcds时不用），此时ini / toml / yaml / json各有一组`init_cache` / `find_with_cache` / `free_cache` / `cache_trim`；缓存里没有的键才去文档里找，查过文档的键都会存进缓存（没找到的记成空值），下次连文档都不用再查
    - 缓存淘汰（默认不淘汰）：`xxx_init_cache(cache, capacity, max_age)` 里`capacity`是条目数上限（超了从最久没被查的删起）、`max_age`是"多少次查找没被查过就算超期"（逻辑时钟，每次查找加1），0表示不限制；`xxx_cache_trim(cache)`显式清一次超期条目并返回删掉的条数，存新条目时也会顺带清一次；上限和期限只能在init时给，要改先`free_cache`再`init_cache`
@@ -29,6 +30,31 @@
    - 已知限制：键值负载按`size_t`对齐（64位下是8字节），对齐要求更高的类型不要直接当键值；没有迭代器，按名次取用`rbtree_at`
 
 5. markuplang.h：HTML 文档和片段解析
+
+6. qjson.h：在可写缓冲区中原地解析 JSON
+
+## qjson 原地解析
+
+单头文件用法如下。链接 libcds 时省略实现宏。
+
+~~~c
+#define QJSON_IMPLEMENTATION
+#include "qjson.h"
+
+int main(void){
+    char file[]="{\"items\":[\"a\\u0000b\"]}";
+    qjson_t doc=qjson_load(file);
+    qjson_type_t *v=qjson_find(doc.root,"items.0");
+    int ok=v&&*v==QJSON_STRING&&((qjson_string_t *)v)->size==3;
+    qjson_unload(&doc);
+    return ok?0:1;
+}
+~~~
+
+- `qjson_load(char *file)` 接受以 NUL 结尾的可写 JSON 文本。解析失败时 root 为 NULL，输入仍可能被修改。键和字符串值直接指向原缓冲区，转义原地解码。节点和容器单独分配。卸载前请保持缓冲区有效且不修改，`qjson_unload` 不释放缓冲区。
+- 对象按输入顺序保存，重复键查找取最后一项。`qjson_find` 按点分段，数组下标从 0 开始，找不到返回 NULL。空键、含点或 NUL 的键可遍历 `qjson_object_t.pairs` 并按 `key_size` 比较。字符串值按 `qjson_string_t.size` 读取。
+- 在 qjson.h 前包含 rbtree.h 可用 `qjson_cache_t`。用 `qjson_init_cache(&cache,capacity,max_age)` 初始化，`qjson_find_with_cache(&doc,&cache,path)` 查找，`qjson_cache_trim(&cache)` 清理过期项。容量和期限为 0 表示不限。缓存复制查询路径并借用节点，每份文档单独使用，卸载前调用 `qjson_free_cache(&cache)`。
+- 在 confc.h 前包含 qjson.h 可用 `confc_from_qjson(&doc)` 深拷贝为独立的 `confc_t`。转换后键有序，重复键取最后一项。键含 NUL 或分配失败时返回空树。用 `confc_unload` 释放副本。
 
 ## HTML 解析
 
@@ -111,16 +137,19 @@ make clean    # 删除库文件、docs/ 和 build/
 仓库的 `docs/` 下保留了生成好的 HTML 和 CHM：
 
 - `docs/html/index.html`：HTML 入口
-- `docs/CDS.chm`：CHM 参考手册，每个 `.h` 一个页面
+- `docs/html/<header>.html`：每个头文件的总览页
+- `docs/html/<header>/<symbol>.html`：每个函数 / 结构体 / 枚举 / typedef / 宏一页
+- `docs/CDS.chm`：CHM 参考手册，目录层次和 HTML 页面一致
 
 需要重新生成时执行：
 
 ```sh
-make docs   # 生成 HTML 和 CHM 工程文件
-make chm    # 生成 HTML 并编译 docs/CDS.chm
+make docs   # 生成 HTML 并编译 docs/CDS.chm
+make html   # 只生成 HTML 和 CHM 工程文件
+make chm    # 必要时生成 HTML，然后编译 CHM
 ```
 
-生成文档需要 python3 和 doxygen；编译 CHM 还需要 chmcmd（Free Pascal）。没有安装 chmcmd 时可以用 `CHMCMD=/path/to/chmcmd make chm` 指定。
+生成文档需要 python3 和 doxygen；编译 CHM 还需要 chmcmd（Free Pascal）。没有安装 chmcmd 时可以用 `CHMCMD=/path/to/chmcmd make docs` 指定，或者先只跑 `make html`。
 
 ## 兼容性
 

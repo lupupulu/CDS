@@ -1,0 +1,18 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>confc_parse_esc_all</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_parse_esc_all</div>
+<h1>confc_parse_esc_all</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:102</code></p>
+<p>解析以反斜杠开头的完整转义，返回还原出的字符串。</p>
+<pre class="language-c"><code>char *confc_parse_esc_all(const char *str);</code></pre>
+<h2>参数</h2>
+<h3>str <span class="dir">in</span></h3>
+<p>指向反斜杠的文本</p>
+<h2>返回值</h2>
+<p>malloc 出来的字符串，由调用者 free；str 不以反斜杠开头或后面为空时返回 NULL</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a></div>
+</body></html>
