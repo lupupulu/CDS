@@ -4,6 +4,9 @@
 #define RBTREE_IMPLEMENTATION
 #include "rbtree.h"
 
+#define QJSON_IMPLEMENTATION
+#include "qjson.h"
+
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
 

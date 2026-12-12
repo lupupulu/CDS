@@ -258,6 +258,7 @@ typedef struct {
 typedef struct {
     confc_type_t tp;
     char *str;
+    size_t size;   /* 字节数，含内嵌 NUL，不含末尾终止符 */
 }confc_string_t;
 char *confc_take_string(confc_type_t *tp);
 
@@ -327,6 +328,10 @@ void confc_unload(confc_t *doc);
    （INI 没有类型）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；
    file 为 NULL 或分配失败时 root 为 NULL */
 confc_t confc_from_ini(const ini_t *file);
+#ifdef QJSON_H
+/* 深拷贝为有序表，重复键取最后一个；键含 NUL 或分配失败时返回空树。 */
+confc_t confc_from_qjson(const qjson_t *file);
+#endif
 
 /* 把共用的树写成 TOML / YAML / JSON。目标格式表达不了的节点直接跳过并记一条日志：
    TOML 没有 null，YAML / JSON 没有日期时间，JSON 还写不了 inf / nan。
@@ -812,6 +817,94 @@ void confc_unload(confc_t *doc){
     doc->root=NULL;
 }
 
+#ifdef QJSON_H
+static confc_type_t *confc_copy_qjson(const qjson_type_t *src){
+    confc_type_t *v;
+    switch(*src){
+    case QJSON_NULL:
+        return confc_new_node(sizeof(*v),CONFC_NULL);
+    case QJSON_INTEGER:
+        v=confc_new_node(sizeof(confc_integer_t),CONFC_INTEGER);
+        if(v!=NULL){
+            ((confc_integer_t *)v)->v=((const qjson_integer_t *)src)->v;
+        }
+        return v;
+    case QJSON_FLOAT:
+        v=confc_new_node(sizeof(confc_float_t),CONFC_FLOAT);
+        if(v!=NULL){
+            ((confc_float_t *)v)->v=((const qjson_float_t *)src)->v;
+        }
+        return v;
+    case QJSON_BOOLEAN:
+        v=confc_new_node(sizeof(confc_boolean_t),CONFC_BOOLEAN);
+        if(v!=NULL){
+            ((confc_boolean_t *)v)->v=((const qjson_boolean_t *)src)->v;
+        }
+        return v;
+    case QJSON_STRING:{
+        const qjson_string_t *s=(const qjson_string_t *)src;
+        v=confc_new_node(sizeof(confc_string_t),CONFC_STRING);
+        if(v==NULL){
+            return NULL;
+        }
+        confc_string_t *dest=(confc_string_t *)v;
+        CONFC_MALLOC(dest->str,s->size+1,free(v); return NULL);
+        memcpy(dest->str,s->str,s->size+1);
+        dest->size=s->size;
+        return v;
+    }
+    case QJSON_ARRAY:{
+        const qjson_array_t *a=(const qjson_array_t *)src;
+        v=confc_new_node(sizeof(confc_array_t),CONFC_ARRAY);
+        if(v==NULL){
+            return NULL;
+        }
+        for(size_t i=0;i<a->size;i++){
+            confc_type_t *item=confc_copy_qjson(a->items[i]);
+            if(confc_array_append((confc_array_t *)v,item)!=0){
+                confc_free_value(item);
+                confc_free_value(v);
+                return NULL;
+            }
+        }
+        return v;
+    }
+    case QJSON_OBJECT:{
+        const qjson_object_t *obj=(const qjson_object_t *)src;
+        v=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+        if(v==NULL){
+            return NULL;
+        }
+        for(size_t i=0;i<obj->size;i++){
+            const qjson_pair_t *p=&obj->pairs[i];
+            if(strlen(p->key)!=p->key_size){
+                confc_log_err("confc_copy_qjson: NUL in key\n");
+                confc_free_value(v);
+                return NULL;
+            }
+            confc_type_t *item=confc_copy_qjson(p->value);
+            if(item==NULL||confc_add_pair((confc_table_t *)v,p->key,item)!=0){
+                confc_free_value(v);
+                return NULL;
+            }
+        }
+        return v;
+    }
+    default:
+        confc_log_err("confc_copy_qjson: unknown type\n");
+        return NULL;
+    }
+}
+
+confc_t confc_from_qjson(const qjson_t *file){
+    confc_t doc={NULL};
+    if(file!=NULL&&file->root!=NULL){
+        doc.root=confc_copy_qjson(file->root);
+    }
+    return doc;
+}
+#endif
+
 /* 把 INI 文档转成共用的树：每个段是一个子表，根层的键直接放在根表里，值一律是字符串
    （INI 没有类型）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；
    file 为 NULL 或分配失败时 root 为 NULL */
@@ -855,6 +948,7 @@ confc_t confc_from_ini(const ini_t *file){
             CONFC_MALLOC(copy,strlen(str)+1,confc_free_value(value); confc_free_value(root); return ret);
             strcpy(copy,str);
             ((confc_string_t *)value)->str=copy;
+            ((confc_string_t *)value)->size=strlen(str);
 
             if(confc_add_pair((confc_table_t *)table,key,value)!=0){
                 /* 失败时 value 已经由 add_pair 释放 */
@@ -2483,7 +2577,7 @@ static confc_type_t *toml_parse_string(const char *file,size_t *i){
                 i++;
                 continue;
             }
-            da_add_range(sizeof(char),&value,r,strlen(r));
+            da_add_range(sizeof(char),&value,r,*r?strlen(r):1);
             free(r);
             i+=n;
             continue;
@@ -2508,6 +2602,7 @@ static confc_type_t *toml_parse_string(const char *file,size_t *i){
     CONFC_MALLOC(str,sizeof(confc_string_t),da_clear(&value); return NULL);
     str->tp=CONFC_STRING;
     str->str=value.arr;
+    str->size=value.size-1;
 
     return (confc_type_t *)str;
 
@@ -3343,6 +3438,7 @@ static confc_type_t *yaml_make_plain(const char *str,size_t len){
     confc_string_t *value;
     CONFC_MALLOC(value,sizeof(confc_string_t),return NULL);
     value->tp=CONFC_STRING;
+    value->size=len;
     value->str=malloc(len+1);
     if(value->str==NULL){
         confc_log_err("yaml_make_plain: malloc %zu bytes failed: %s\n",len+1,strerror(errno));
@@ -3551,7 +3647,7 @@ static confc_type_t *yaml_parse_quoted(const char *file,size_t *i){
                     i+=2;
                     continue;
                 }
-                failed|=confc_append_range(&text,utf8,utf8+strlen(utf8));
+                failed|=confc_append_range(&text,utf8,utf8+(*utf8?strlen(utf8):1));
                 free(utf8);
                 i+=1+n;
                 continue;
@@ -3559,9 +3655,7 @@ static confc_type_t *yaml_parse_quoted(const char *file,size_t *i){
 
             size_t n=0;
             char ch=confc_ex_parse_esc(&file[i+1],&n);
-            if(ch!='\0'){
-                failed|=da_add(sizeof(char),&text,&ch);
-            }
+            failed|=da_add(sizeof(char),&text,&ch);
             i+=1+n;
             continue;
         }
@@ -3610,6 +3704,7 @@ static confc_type_t *yaml_parse_quoted(const char *file,size_t *i){
     CONFC_MALLOC(value,sizeof(confc_string_t),da_clear(&text); return NULL);
     value->tp=CONFC_STRING;
     value->str=text.arr;
+    value->size=text.size-1;
     text.arr=NULL;   /* 缓冲区直接交给节点，不用再拷一份 */
     da_clear(&text);
     return (confc_type_t *)value;
@@ -4138,6 +4233,7 @@ static confc_type_t *yaml_parse_block_scalar(const char *file,size_t *i,int pare
     CONFC_MALLOC(value,sizeof(confc_string_t),da_clear(&text); return NULL);
     value->tp=CONFC_STRING;
     value->str=text.arr;
+    value->size=text.size-1;
     text.arr=NULL;   /* 缓冲区直接交给节点，不用再拷一份 */
     da_clear(&text);
     return (confc_type_t *)value;
@@ -4439,7 +4535,7 @@ static size_t json_utf8_len(const char *file,size_t pos){
 /* 解析一个字符串字面量（file[i] 必须是 '"'），返回 malloc 的以 '\0' 结尾的文本，
    由调用者 free；语法错误或分配失败返回 NULL。
    严格按 RFC 8259：不允许裸控制字符，裸字节必须是合法 UTF-8 */
-static char *json_parse_string(const char *file,size_t *i){
+static char *json_parse_string(const char *file,size_t *i,size_t *size){
 #define i (*i)
 
     if(file[i]!='\"'){
@@ -4494,6 +4590,13 @@ static char *json_parse_string(const char *file,size_t *i){
         da_clear(&text);
         return NULL;
     }
+    if(size!=NULL){
+        *size=text.size-1;
+    }else if(memchr(text.arr,0,text.size-1)!=NULL){
+        confc_log_err("json_parse_string: NUL in key\n");
+        da_clear(&text);
+        return NULL;
+    }
     i=j;
     return text.arr;
 
@@ -4501,7 +4604,7 @@ static char *json_parse_string(const char *file,size_t *i){
 }
 
 /* 把 json_parse_string 的文本包成字符串节点；text 为 NULL 时错误已经记过 */
-static confc_type_t *json_make_string(char *text){
+static confc_type_t *json_make_string(char *text,size_t size){
     if(text==NULL){
         return NULL;
     }
@@ -4511,6 +4614,7 @@ static confc_type_t *json_make_string(char *text){
         return NULL;
     }
     ((confc_string_t *)value)->str=text;
+    ((confc_string_t *)value)->size=size;
     return value;
 }
 
@@ -4682,7 +4786,9 @@ static confc_type_t *json_parse_value(const char *file,size_t *i,int depth){
         return json_parse_array(file,&i,depth);
     }
     if(c=='\"'){
-        return json_make_string(json_parse_string(file,&i));
+        size_t size=0;
+        char *text=json_parse_string(file,&i,&size);
+        return json_make_string(text,size);
     }
     if(c=='t'||c=='f'||c=='n'){
         return json_parse_literal(file,&i);
@@ -4760,7 +4866,7 @@ static confc_type_t *json_parse_object(const char *file,size_t *i,int depth){
 
     for(;;){
         json_skip_space(file,&i);
-        char *key=json_parse_string(file,&i);
+        char *key=json_parse_string(file,&i,NULL);
         if(key==NULL){
             break;   /* 错误已经记过 */
         }
@@ -4923,10 +5029,11 @@ typedef enum {
 }confc_quote_style_t;
 
 /* YAML 另有 \a、\v 和 \xNN；DEL 在 JSON 中可以原样写出。 */
-static void confc_write_string(confc_out_t *out,const char *s,confc_quote_style_t style){
+static void confc_write_string(confc_out_t *out,const char *s,size_t len,confc_quote_style_t style){
     confc_out_char(out,'"');
     const char *start=s;
-    for(;*s!='\0';s++){
+    const char *end=s+len;
+    for(;s!=end;s++){
         unsigned char c=(unsigned char)*s;
         const char *esc=NULL;
         switch(c){
@@ -4997,7 +5104,7 @@ static void confc_toml_key(confc_out_t *out,const char *key){
     if(confc_toml_bare(key)){
         confc_out_str(out,key);
     }else{
-        confc_write_string(out,key,CONFC_QUOTE_TOML);
+        confc_write_string(out,key,strlen(key),CONFC_QUOTE_TOML);
     }
 }
 
@@ -5089,7 +5196,7 @@ static void confc_toml_array(confc_out_t *out,confc_array_t *arr){
 static void confc_toml_value(confc_out_t *out,confc_type_t *v){
     switch(*v){
     case CONFC_STRING:
-        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_TOML);
+        confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_TOML);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
@@ -5203,7 +5310,7 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
         confc_out_str(out,"null");
         break;
     case CONFC_STRING:
-        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_YAML);
+        confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_YAML);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
@@ -5250,7 +5357,7 @@ static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent){
             continue;
         }
         confc_yaml_indent(out,indent);
-        confc_write_string(out,t->pairs[i].key,CONFC_QUOTE_YAML);
+        confc_write_string(out,t->pairs[i].key,strlen(t->pairs[i].key),CONFC_QUOTE_YAML);
         confc_out_char(out,':');
         confc_yaml_value(out,v,indent);
     }
@@ -5345,7 +5452,7 @@ static void confc_json_object(confc_out_t *out,confc_table_t *t){
             confc_out_char(out,',');
         }
         any=1;
-        confc_write_string(out,t->pairs[i].key,CONFC_QUOTE_JSON);
+        confc_write_string(out,t->pairs[i].key,strlen(t->pairs[i].key),CONFC_QUOTE_JSON);
         confc_out_char(out,':');
         confc_json_value(out,v);
     }
@@ -5358,7 +5465,7 @@ static void confc_json_value(confc_out_t *out,confc_type_t *v){
         confc_out_str(out,"null");
         break;
     case CONFC_STRING:
-        confc_write_string(out,((confc_string_t *)v)->str,CONFC_QUOTE_JSON);
+        confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_JSON);
         break;
     case CONFC_INTEGER:
         confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
