@@ -10,6 +10,8 @@
 
 1. darray.h：动态数组
 2. confc.h：提供对ini、toml、yaml、json的解析和一些用于寻找配置文件的函数
+   - `confc_load(const char *filename)` 按最后一个后缀加载，忽略大小写。`.json`、`.toml`、`.yaml` 和 `.yml` 调用对应解析器，其他后缀和无后缀文件按 INI 读取，值保留为字符串。已识别的格式解析失败时不会重试 INI。返回 `confc_t`，读取失败时 `root` 为 NULL，空 INI 返回空表。用 `confc_unload(&doc)` 释放。
+   - `confc_find_path` 和 `confc_ex_find_path` 在 Windows 上仅用 `;` 分隔目录列表，盘符中的冒号保留。同一路径内可混用 `\` 和 `/`，例如 `confc_find_path("C:\\cfg;D:/app\\cfg","app.toml")`。目标含路径分隔符或带盘符时直接检查目标。其他平台用 `:` 分隔目录，绝对路径直接检查。返回路径由调用者 free。
    - json严格遵循RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法UTF-8都不接受；语法错误时整棵树作废，`json_load` / `json_load_from_memory` 返回`root`为`NULL`的空树（打开`CONFC_DEBUG_OUTPUT`可以看到出错位置）
    - toml / yaml / json共用一套树：`confc_type_t` / `confc_pair_t` / `confc_array_t` / `confc_table_t` / `confc_t`，查找用`confc_find(root,"a.b.0")`，存取用`confc_take_*` / `confc_is_null` / `confc_lookup_table` / `confc_add_pair`（返回0成功、1失败，value失败时也会被释放）；`toml_type_t` / `yaml_type_t` / `json_type_t`等旧**类型**名字是它们的别名，`TOML_STRING` / `YAML_MAPPING` / `JSON_OBJECT`等标签是宏；函数别名已去掉，查找 / 存取 / 加键 / 卸载一律用`confc_*`；`toml_t` / `yaml_t` / `json_t` 都是`confc_t`的别名（`{confc_type_t *root;}`），根一律放在`root`里，卸载统一用`confc_unload`
    - 表里的键统一按key升序保存、查找用二分：yaml / json不再保持插入顺序，`confc_add_pair`插入的位置由key决定
@@ -76,7 +78,7 @@ git clone https://github.com/lupupulu/CDS.git
 
 CDS可以选择编译成静态库、共享库或直接使用
 
-但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h）放到一个可以被识别的文件夹
+但无论如何，都必须将头文件（即 darray.h、confc.h、input.h、rbtree.h、markuplang.h、qjson.h）放到一个可以被识别的文件夹
 
 *建议直接复制CDS文件夹到项目源码目录下，而如果需要全局的支持的话，对于linux，建议在/usr/local/include内创建CDS文件夹并复制头文件到其中，或者也可以复制到/usr/include，当然不建议用户那么做*
 
@@ -103,6 +105,37 @@ make clean    # 删除库文件、docs/ 和 build/
 
 *对于linux，一般在/usr/local/lib，或者也可以复制到/usr/lib或/lib，当然不建议用户那么做*
 
+### Windows 库
+
+使用 GNU Make 4.3 或更高版本。Linux 下安装 MinGW-w64 交叉工具链后执行
+
+```sh
+make windows          # 同时生成静态库、DLL 和导入库
+make windows-static   # 只生成静态库
+make windows-shared   # 生成 DLL 和导入库
+```
+
+默认工具为 `x86_64-w64-mingw32-gcc` 和 `x86_64-w64-mingw32-ar`。可设置 `MINGW_PREFIX` 或分别指定 `WIN_CC`、`WIN_AR`。切换目标架构或工具链前先移走旧的 `build/windows/`。本机和交叉编译可以同时执行，例如 `make -j4 libs windows`。
+
+在 Windows 的 cmd.exe 中，将 MinGW-w64 的 bin 目录加入 PATH，确认 `gcc`、`ar`、`mingw32-make` 可用。在仓库根目录执行
+
+```bat
+mingw32-make
+mingw32-make static
+mingw32-make shared
+mingw32-make docs
+```
+
+Windows 上默认目标和 `libs` 等价于 `windows`，直接调用本机 GCC 和 ar。库构建无需 Python 或 MSYS Bash。两种构建方式都输出到 `build/windows/`。
+
+| 文件 | 用途 |
+|---|---|
+| `libcds.a` | 静态链接，例如 `gcc main.c build/windows/libcds.a -o app.exe` |
+| `libcds.dll.a` | DLL 导入库，例如 `gcc main.c build/windows/libcds.dll.a -o app.exe` |
+| `cds.dll` | 动态链接时放到 app.exe 同目录或 PATH 中 |
+
+`clean` 会删除整个 build 和 docs 目录，包括两种平台的中间文件及已生成的文档。
+
 ### 直接使用
 
 对于小型项目建议直接使用，在需要的地方写入
@@ -119,8 +152,10 @@ make clean    # 删除库文件、docs/ 和 build/
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
 
+#ifndef _WIN32
 #define INPUT_IMPLEMENTATION
 #include "input.h"
+#endif
 ```
 
 当然并不是全部的文件都需要被包含，可以按照需求把一对define和include包含到项目，如果担心链接问题，请将以上部分单独写入一个文件中并将include改成头文件所在路径
@@ -149,15 +184,17 @@ make html   # 只生成 HTML 和 CHM 工程文件
 make chm    # 必要时生成 HTML，然后编译 CHM
 ```
 
-生成文档需要 python3 和 doxygen；编译 CHM 还需要 chmcmd（Free Pascal）。没有安装 chmcmd 时可以用 `CHMCMD=/path/to/chmcmd make docs` 指定，或者先只跑 `make html`。
+生成文档需要 Python 3.11+（使用标准库 tomllib）和 Doxygen。编译 CHM 还需要 Free Pascal 的 chmcmd。Windows 下将上述命令中的 `make` 换成 `mingw32-make`，默认调用 `python`，其他平台默认调用 `python3`。可用 `PYTHON`、`DOXYGEN`、`CHMCMD` 指定程序路径，例如 `mingw32-make docs CHMCMD=C:/FPC/3.2.2/bin/i386-win32/chmcmd.exe`。没有 chmcmd 时可单独构建 `html`。
 
 ## 兼容性
 
 开发平台是Arch Linux，macOS上也测试过，优先保证以上平台
 
-对于Windows，input的绝大部分功能不兼容，confc部分功能不兼容，只保证darray和rbtree的兼容性
+已在 Windows 10 x64 虚拟机中使用 MinGW-w64 GCC 16.2 和 mingw32-make 4.4.1 构建库及文档，并分别运行了原生和 Linux 交叉编译的静态、动态链接测试程序。`cds.c` 保留 darray、rbtree、qjson、confc 和 markuplang。Windows 下的限制如下。
 
-confc里依赖POSIX `write()` / `ssize_t` 的`ini_write_fd`在Windows和BeOS上**不参与编译**（声明和实现都没有），判断用的是`CONFC_POSIX_IO`宏（按`_WIN32` / `__WIN32__` / `WIN32` / `__BEOS__`推断）；平台判断不准时可以在包含头文件前自己`#define CONFC_POSIX_IO 1`或`0`覆盖。注意confc的其余部分（`*_load`用的`open` / `read` / `fstat`、路径查找用的`getpwuid`等）仍依赖POSIX，排除`ini_write_fd`并不等于整个confc能在Windows上编译
+- `input.h` 依赖 POSIX 终端接口（termios、poll），`_WIN32` 构建不编入整个 input 模块。
+- `ini_write_fd` 在 Windows 和 BeOS 上默认不声明也不编译（`CONFC_POSIX_IO` 为 0）。可用 `ini_write` 写入 FILE 流。
+- 路径中的 `~` 优先展开为 USERPROFILE，未设置或为空时使用 HOME。Windows 不查询其他用户的主目录，`~用户名` 保留原文。仍支持 `$VAR` 和 `${VAR}`。
 
 *Arch Linux执行以下命令获取所需依赖`sudo pacman -S base base-devel`*
 

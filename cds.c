@@ -13,5 +13,7 @@
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
 
+#ifndef _WIN32
 #define INPUT_IMPLEMENTATION
 #include "input.h"
+#endif

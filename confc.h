@@ -22,14 +22,15 @@ typedef long ssize_t;
 #endif
 
 /**
- * @brief 在以 ':' 分隔的 path 中查找可读的 target。
+ * @brief 在目录列表中查找可读的 target。
  *
- * 每个路径项支持 ~、~用户名、$VAR_NAME 和 ${VAR} 展开；命中条件只是对当前
+ * Windows 下 ~ 优先使用 USERPROFILE，未设置时用 HOME，仅其他平台支持 ~用户名。
+ * 每个路径项支持 ~、$VAR_NAME 和 ${VAR} 展开；命中条件只是对当前
  * 用户可读（access(...,R_OK)），不判断文件类型；要按类型/权限筛选请用
  * confc_ex_find_path。
  *
- * @param[in] path   ':' 分隔的目录列表
- * @param[in] target 要查找的文件名；含 '/' 时按路径本身判断，不搜索 path
+ * @param[in] path   目录列表，Windows 仅用 ';' 分隔，目录内可混用 '/' 和反斜杠；其他平台用 ':'
+ * @param[in] target 要查找的文件名；以 '/' 开头时直接检查；Windows 下含 '/'、反斜杠或带盘符也直接检查
  * @return malloc 出来的完整路径，由调用者 free；找不到返回 NULL
  */
 char *confc_find_path(const char *path,const char *target);
@@ -37,10 +38,10 @@ char *confc_find_path(const char *path,const char *target);
 /**
  * @brief 同 confc_find_path，另外可以按文件类型筛选，并报告命中的是 path 里的哪一项。
  *
- * @param[in]  path   ':' 分隔的目录列表
+ * @param[in]  path   目录列表，Windows 仅用 ';' 分隔，目录内可混用 '/' 和反斜杠；其他平台用 ':'
  * @param[in]  target 要查找的文件名
  * @param[out] start  命中时指向 path 中那个路径项的起点；未命中、target 本身
- *                    是绝对路径时为 NULL；可以传 NULL
+ *                    直接检查时为 NULL；可以传 NULL
  * @param[in]  type   类型/权限位掩码：要求 (st_mode & type) == type，0 表示不检查
  *                    （只要求可读）。例如 S_IFREG 只要普通文件，
  *                    S_IFREG|S_IXUSR 要求普通文件且属主可执行；常量来自
@@ -322,6 +323,9 @@ confc_type_t *confc_find(confc_type_t *root,const char *key);
 
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name);
 int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value);
+/* 按后缀加载（不区分大小写）：.toml、.yaml、.yml、.json，其余按 INI 读取。
+   读取失败时 root 为 NULL，结果用 confc_unload 释放。 */
+confc_t confc_load(const char *filename);
 void confc_unload(confc_t *doc);
 
 /* 把 INI 文档转成共用的树：每个段是一个子表，根层的键直接放在根表里，值一律是字符串
@@ -474,7 +478,16 @@ size_t json_cache_trim(json_cache_t *cache);
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#ifdef _WIN32
+#define CONFC_PATH_LIST_SEP ';'
+#define CONFC_PATH_SEP "\\"
+#define CONFC_IS_SEP(c) ((c)=='/'||(c)=='\\')
+#else
 #include <pwd.h>
+#define CONFC_PATH_LIST_SEP ':'
+#define CONFC_PATH_SEP "/"
+#define CONFC_IS_SEP(c) ((c)=='/')
+#endif
 #include <limits.h>
 #include <math.h>
 #include <time.h>
@@ -521,7 +534,11 @@ static char *confc_read_file(const char *filename,const char *who){
     if(filename==NULL){
         return NULL;
     }
+#ifdef _WIN32
+    int fd=open(filename,O_RDONLY|O_BINARY);
+#else
     int fd=open(filename,O_RDONLY);
+#endif
     if(fd==-1){
         confc_log_err("%s: open %s failed: %s\n",who,filename,strerror(errno));
         return NULL;
@@ -558,6 +575,43 @@ static char *confc_read_file(const char *filename,const char *who){
     mem[got]='\0';
     memset(mem+got+1,0,status.st_size-got);   /* 没读到的尾巴清零 */
     return mem;
+}
+
+confc_t confc_load(const char *filename){
+    confc_t doc={NULL};
+    if(filename==NULL){
+        confc_log_err("confc_load: filename is NULL\n");
+        return doc;
+    }
+
+    const char *ext=strrchr(filename,'.');
+    if(ext!=NULL&&strlen(ext)<=5){
+        char suffix[6]={0};
+        for(size_t i=0;ext[i]!='\0';i++){
+            char c=ext[i];
+            suffix[i]=(c>='A'&&c<='Z')?(char)(c-'A'+'a'):c;
+        }
+        if(strcmp(suffix,".toml")==0){
+            return toml_load(filename);
+        }
+        if(strcmp(suffix,".yaml")==0||strcmp(suffix,".yml")==0){
+            return yaml_load(filename);
+        }
+        if(strcmp(suffix,".json")==0){
+            return json_load(filename);
+        }
+    }
+
+    /* ini_load 的空文档和读取失败都返回零值，这里单独检查读取结果。 */
+    char *mem=confc_read_file(filename,"confc_load");
+    if(mem==NULL){
+        return doc;
+    }
+    ini_t ini=ini_load_from_memory(mem);
+    free(mem);
+    doc=confc_from_ini(&ini);
+    ini_unload(&ini);
+    return doc;
 }
 
 /* toml / yaml / json 的数组下标查找是同一段：seg[0..len) 必须是十进制下标，
@@ -1032,6 +1086,15 @@ static int confc_append_range(da_str *dst,const char *begin,const char *end){
 )
 
 static const char *confc_lookup_home(const char *user,const char *user_end,da_str *name,int *failed){
+#ifdef _WIN32
+    (void)name;
+    (void)failed;
+    if(user_end!=user){
+        return NULL;
+    }
+    const char *home=getenv("USERPROFILE");
+    return home!=NULL&&*home!='\0'?home:getenv("HOME");
+#else
     if(user_end==user){
         const char *home=getenv("HOME");
         if(home==NULL||home[0]=='\0'){
@@ -1049,6 +1112,7 @@ static const char *confc_lookup_home(const char *user,const char *user_end,da_st
     }
     struct passwd *pw=getpwnam(name->arr);
     return pw?pw->pw_dir:NULL;
+#endif
 }
 
 static const char *confc_parse_path_variable(const char *pos,const char *end,const char **var,size_t *var_size){
@@ -1092,8 +1156,8 @@ static const char *confc_parse_path_variable(const char *pos,const char *end,con
 static char *confc_test_candidate(const da_str *dir,const char *target,da_str *candidate,int type,int *failed){
     candidate->size=0;
     *failed|=confc_append_range(candidate,dir->arr,dir->arr+dir->size);
-    if(dir->arr[dir->size-1]!='/'){
-        *failed|=da_add(sizeof(char),candidate,"/");
+    if(!CONFC_IS_SEP(dir->arr[dir->size-1])){
+        *failed|=da_add(sizeof(char),candidate,CONFC_PATH_SEP);
     }
     *failed|=confc_append_range(candidate,target,target+strlen(target));
     *failed|=da_add(sizeof(char),candidate,"");
@@ -1129,8 +1193,13 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
         return NULL;
     }
 
-    /* target 带 '/' 时本身就是一个路径，不搜索 path */
-    if(target[0]=='/'){
+#ifdef _WIN32
+    /* 保留盘符路径、UNC 路径和显式相对路径的原始含义。 */
+    int direct=strpbrk(target,"/\\")!=NULL||target[1]==':';
+#else
+    int direct=target[0]=='/';
+#endif
+    if(direct){
         if(access(target,R_OK)!=0){
             return NULL;
         }
@@ -1163,7 +1232,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
 
     while(ret==NULL&&!failed){
         const char *end=entry;
-        while(*end!='\0'&&*end!=':'){
+        while(*end!='\0'&&*end!=CONFC_PATH_LIST_SEP){
             end++;
         }
 
@@ -1174,7 +1243,7 @@ char *confc_ex_find_path(const char *path,const char *target,char **start,int ty
         if(pos<end&&*pos=='~'){
             const char *user=pos+1;
             const char *user_end=user;
-            while(user_end<end&&*user_end!='/'){
+            while(user_end<end&&!CONFC_IS_SEP(*user_end)){
                 user_end++;
             }
 
@@ -5842,6 +5911,9 @@ int da_clear(void *array){
 #undef CONFC_CALLOC
 #undef CONFC_REALLOC
 #undef toml_value_end
+#undef CONFC_PATH_LIST_SEP
+#undef CONFC_PATH_SEP
+#undef CONFC_IS_SEP
 #undef IS_LEGAL
 #undef JSON_MAX_DEPTH
 #undef JSON_SYNTAX_ERROR

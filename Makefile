@@ -1,19 +1,4 @@
-# CDS 构建
-#
-#   make            编译 libcds.a 和 libcds.so
-#   make libs       同上
-#   make static     只编译 libcds.a
-#   make shared     只编译 libcds.so
-#   make docs       生成 HTML 并编译 docs/CDS.chm
-#   make html       只生成 HTML 和 CHM 工程文件
-#   make chm        生成 HTML 后编译 docs/CDS.chm
-#   make clean      删除库文件、docs/ 和 build/
-#
-# 库只需要 C99 编译器；文档还需要 python3、doxygen，编译 CHM 还需要
-# chmcmd（Free Pascal 提供，Debian/Ubuntu 包里叫 fp-utils-3.2.2）。
-# 没有装时可以用 CHMCMD=/path/to/chmcmd 指定；项目临时目录里已有的
-# chmcmd 也会自动使用。
-
+# GNU Make 4.3+；Windows 原生使用 mingw32-make 和 cmd.exe。
 CC       ?= cc
 AR       ?= ar
 CFLAGS   ?= -O2 -Wall -Wextra
@@ -22,97 +7,104 @@ LDFLAGS  ?=
 LDLIBS   ?=
 ARFLAGS  := rcs
 
-# -fPIC 让同一份目标文件既能进静态库也能进共享库。
-LIB_CFLAGS := -std=c99 -fPIC -I. $(CFLAGS)
-
-LIB_A   := libcds.a
-LIB_SO  := libcds.so
+HEADERS := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
 LIB_OBJ := build/obj/cds.o
+WIN_DIR := build/windows
+WIN_OBJ := $(WIN_DIR)/cds.o
+WIN_A   := $(WIN_DIR)/libcds.a
+WIN_DLL := $(WIN_DIR)/cds.dll
+WIN_IMPLIB := $(WIN_DIR)/libcds.dll.a
 
-PYTHON  ?= python3
 DOXYGEN ?= doxygen
-# 优先 PATH，其次项目内的临时工具目录（.t 已在 .gitignore 里）。
-CHMCMD  ?= $(shell command -v chmcmd 2>/dev/null || \
-	{ test -x .t/chmtool/usr/bin/chmcmd && echo .t/chmtool/usr/bin/chmcmd; } || \
-	echo chmcmd)
-
-# chmcmd 要在 docs/ 里运行（hhp 里的路径是相对工程文件的），所以先把
-# 可执行文件解析成绝对路径，避免 `cd docs` 之后相对路径失效。
-CHMCMD_PATH := $(shell command -v $(CHMCMD) 2>/dev/null)
-ifeq ($(strip $(CHMCMD_PATH)),)
-CHMCMD_PATH := $(CHMCMD)
-endif
-CHMCMD_PATH := $(abspath $(CHMCMD_PATH))
-
-HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
-DOC_DIR  := docs
-XML_DIR  := build/docgen/xml
-STAMP    := $(DOC_DIR)/.docs.stamp
-CHM      := $(DOC_DIR)/CDS.chm
-
 DOXYFILE := tools/docgen/Doxyfile
-DOCGEN   := tools/docgen/gen_docs.py
-NOTES    := tools/docgen/notes.toml
+DOCGEN := tools/docgen/gen_docs.py
+NOTES := tools/docgen/notes.toml
+STAMP := docs/.docs.stamp
+CHM := docs/CDS.chm
 
-.PHONY: all libs static shared docs html chm clean help
+ifeq ($(OS),Windows_NT)
+SHELL := cmd.exe
+.SHELLFLAGS := /d /c
+ifeq ($(origin CC),default)
+CC := gcc
+endif
+WIN_CC ?= $(CC)
+WIN_AR ?= $(AR)
+PYTHON ?= python
+CHMCMD ?= chmcmd
+mkdir_p = if not exist "$(subst /,\,$@)" mkdir "$(subst /,\,$@)"
+else
+MINGW_PREFIX ?= x86_64-w64-mingw32-
+WIN_CC ?= $(MINGW_PREFIX)gcc
+WIN_AR ?= $(MINGW_PREFIX)ar
+PYTHON ?= python3
+CHMCMD ?= $(or $(shell command -v chmcmd),$(wildcard .t/chmtool/usr/bin/chmcmd),chmcmd)
+mkdir_p = mkdir -p "$@"
+endif
+
+.PHONY: all libs static shared windows windows-static windows-shared docs html chm clean help
 
 all: libs
+libs: static shared
 
-libs: $(LIB_A) $(LIB_SO)
+ifeq ($(OS),Windows_NT)
+static: windows-static
+shared: windows-shared
+else
+static: libcds.a
+shared: libcds.so
 
-static: $(LIB_A)
+$(LIB_OBJ): cds.c $(HEADERS) Makefile | build/obj
+	$(CC) $(CPPFLAGS) -std=c99 -fPIC -I. $(CFLAGS) -c $< -o $@
 
-shared: $(LIB_SO)
+libcds.a: $(LIB_OBJ)
+	$(AR) $(ARFLAGS) $@ $<
 
-$(LIB_OBJ): cds.c $(HEADERS) | build/obj
-	$(CC) $(CPPFLAGS) $(LIB_CFLAGS) -c $< -o $@
+libcds.so: $(LIB_OBJ)
+	$(CC) $(LDFLAGS) -shared -o $@ $< $(LDLIBS)
+endif
 
-build/obj:
-	@mkdir -p $@
+windows: windows-static windows-shared
+windows-static: $(WIN_A)
+windows-shared: $(WIN_DLL) $(WIN_IMPLIB)
 
-$(LIB_A): $(LIB_OBJ)
-	$(AR) $(ARFLAGS) $@ $^
+$(WIN_OBJ): cds.c $(HEADERS) Makefile | $(WIN_DIR)
+	$(WIN_CC) $(CPPFLAGS) -std=c99 -I. $(CFLAGS) -c $< -o $@
 
-$(LIB_SO): $(LIB_OBJ)
-	$(CC) $(LDFLAGS) -shared -o $@ $^ $(LDLIBS)
+$(WIN_A): $(WIN_OBJ)
+	$(WIN_AR) $(ARFLAGS) $@ $<
 
-help:
-	@echo "make        编译 libcds.a 和 libcds.so"
-	@echo "make libs   同上"
-	@echo "make static 只编译 libcds.a"
-	@echo "make shared 只编译 libcds.so"
-	@echo "make docs   生成 HTML 并编译 docs/CDS.chm"
-	@echo "make html   只生成 HTML 和 CHM 工程文件"
-	@echo "make chm    生成 HTML 后编译 docs/CDS.chm"
-	@echo "make clean  删除库文件、docs/ 和 build/"
-	@echo "CHMCMD=/path/to/chmcmd 可指定 CHM 编译器"
+# 一次链接同时生成 DLL 和导入库，任一缺失时都重新链接。
+$(WIN_DLL) $(WIN_IMPLIB) &: $(WIN_OBJ)
+	$(WIN_CC) $(LDFLAGS) -shared -Wl,--export-all-symbols,--out-implib,$(WIN_IMPLIB) -o $(WIN_DLL) $< $(LDLIBS)
 
-docs: $(CHM)
+build/obj $(WIN_DIR): | build
+build build/obj $(WIN_DIR):
+	@$(mkdir_p)
 
-# 一次生成全部 HTML、toc.hhc、cds.hhk、cds.hhp。
-$(STAMP): $(HEADERS) $(DOCGEN) $(NOTES) $(DOXYFILE)
-	@command -v $(DOXYGEN) >/dev/null 2>&1 || { \
-		echo "错误：未找到 doxygen，请先安装或设置 DOXYGEN=/path/to/doxygen"; \
-		exit 1; \
-	}
-	@mkdir -p build
-	$(DOXYGEN) $(DOXYFILE)
-	$(PYTHON) $(DOCGEN) --xml $(XML_DIR) --out $(DOC_DIR) --notes $(NOTES) $(HEADERS)
-	@touch $@
-
+docs chm: $(CHM)
 html: $(STAMP)
 
-chm: $(CHM)
+$(STAMP): $(HEADERS) $(DOCGEN) $(NOTES) $(DOXYFILE) Makefile | build
+	"$(DOXYGEN)" $(DOXYFILE)
+	"$(PYTHON)" -X utf8 $(DOCGEN) --xml build/docgen/xml --out docs --notes $(NOTES) $(HEADERS)
+	@"$(PYTHON)" -c "from pathlib import Path; Path('$@').touch()"
 
+# 在切换到 docs 前解析编译器路径，支持相对路径和含空格的安装目录。
 $(CHM): $(STAMP)
-	@command -v $(CHMCMD) >/dev/null 2>&1 || { \
-		echo "错误：未找到 chmcmd（Free Pascal 的 CHM 编译器）"; \
-		echo "      安装 fp-utils 后重试，或用 CHMCMD=/path/to/chmcmd make 指定路径"; \
-		exit 1; \
-	}
-	cd $(DOC_DIR) && $(CHMCMD_PATH) --no-html-scan cds.hhp
-	@test -f $(CHM) || { echo "错误：chmcmd 没有生成 $(CHM)"; exit 1; }
+	"$(PYTHON)" -c "import os,shutil,subprocess,sys; tool=shutil.which(sys.argv[1]); tool or sys.exit('chmcmd not found: '+sys.argv[1]); subprocess.run([os.path.abspath(tool),'--no-html-scan','cds.hhp'],cwd='docs',check=True); sys.exit(0 if os.path.getsize('$@') else 1)" "$(CHMCMD)"
 
 clean:
-	rm -f $(LIB_A) $(LIB_SO)
-	rm -rf $(DOC_DIR) build
+ifeq ($(OS),Windows_NT)
+	@if exist build rmdir /s /q build
+	@if exist docs rmdir /s /q docs
+else
+	rm -f libcds.a libcds.so
+	rm -rf docs build
+endif
+
+help:
+	@echo "libs / static / shared    Native libraries"
+	@echo "windows / windows-static / windows-shared    MinGW-w64 libraries in build/windows"
+	@echo "docs / html / chm    Generate documentation"
+	@echo "clean    Remove libraries, build and docs"
