@@ -2,6 +2,7 @@
 #define QJSON_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     QJSON_NULL,
@@ -27,7 +28,7 @@ typedef struct {
 
 typedef struct {
     qjson_type_t tp;
-    long v;
+    int64_t v;
 }qjson_integer_t;
 
 typedef struct {
@@ -79,7 +80,6 @@ size_t qjson_cache_trim(qjson_cache_t *cache);
 
 #include <stdlib.h>
 #include <string.h>
-#include <limits.h>
 #include <errno.h>
 #ifdef QJSON_DEBUG_OUTPUT
 #include <stdio.h>
@@ -363,35 +363,24 @@ static void *qjson_grow(void *items,size_t count,size_t width){
     return next;
 }
 
-/* 把已经过文法校验的十进制整数文本（-?(0|[1-9][0-9]*)）转成 long；
-   放不进 long 时返回 0，由调用方退化成浮点 */
-static int qjson_text_to_long(const char *text,size_t len,long *out){
-    size_t k=0;
-    int neg=0;
-    if(text[k]=='-'){
-        neg=1;
-        k++;
-    }
-
-    unsigned long acc=0;
-    for(;k<len;k++){
-        unsigned long d=(unsigned long)(text[k]-'0');
-        if(acc>(~(unsigned long)0-d)/10){
+/* 调用方已验证整数文法。按符号设置上限，越界时由调用方改用浮点。 */
+static int qjson_text_to_int64(const char *text,size_t len,int64_t *out){
+    int neg=text[0]=='-';
+    uint64_t limit=(uint64_t)INT64_MAX+(uint64_t)neg;
+    uint64_t acc=0;
+    for(size_t k=neg?1:0;k<len;k++){
+        uint64_t d=(uint64_t)(text[k]-'0');
+        if(acc>(limit-d)/10){
             return 0;
         }
         acc=acc*10+d;
     }
 
-    if(neg){
-        if(acc>(unsigned long)LONG_MAX+1UL){
-            return 0;
-        }
-        *out=(long)(0-acc);
+    /* INT64_MIN 的绝对值无法表示为正的 int64_t。 */
+    if(acc>(uint64_t)INT64_MAX){
+        *out=INT64_MIN;
     }else{
-        if(acc>(unsigned long)LONG_MAX){
-            return 0;
-        }
-        *out=(long)acc;
+        *out=neg?-(int64_t)acc:(int64_t)acc;
     }
     return 1;
 }
@@ -444,8 +433,8 @@ static qjson_type_t *qjson_parse_number(char *file,size_t *i){
     }
 
     qjson_type_t *value=NULL;
-    long iv=0;
-    if(!is_float&&qjson_text_to_long(&file[start],j-start,&iv)){
+    int64_t iv=0;
+    if(!is_float&&qjson_text_to_int64(&file[start],j-start,&iv)){
         value=qjson_new_node(sizeof(qjson_integer_t),QJSON_INTEGER);
         if(value!=NULL){
             ((qjson_integer_t *)value)->v=iv;

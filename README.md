@@ -20,7 +20,8 @@
    - TOML 解析时，向内联表插入键值若分配失败，会丢弃整张内联表。写出时，构造表头路径若分配失败，会跳过该子表或数组表，继续写出同级表。开启 `CONFC_DEBUG_OUTPUT` 可查看错误日志。
    - ini可以转成共用的树：`confc_from_ini(&ini)`——每个段一个子表，根层的键直接放根表，值一律是字符串（INI没有类型）；结果持有自己的拷贝，用完`confc_unload(&doc)`
    - `confc_string_t.size` 是解码后的字节数，包含内嵌 NUL，不含末尾终止符。JSON 的 `"a\u0000b"` 解码后占 3 字节，写出时按长度处理。手工构造节点也要填写 size。confc 的键使用 C 字符串，JSON 键含 NUL 时解析失败。
-   - json的已知限制：嵌套最多256层；重复键保留最后一个；放不进`long`的整数按浮点保存；开头的UTF-8 BOM会被忽略
+   - 整数节点 `confc_integer_t.v` 和 `confc_take_integer`、`confc_str_to_int`、`confc_ex_str_to_int` 的返回值统一为 `int64_t`。Windows x64 上请用 `int64_t` 接收结果，使用 `<inttypes.h>` 的 `PRId64` 输出。升级后请重新编译库和调用方。浮点数仍为 `double`。
+   - json的已知限制：嵌套最多256层；重复键保留最后一个；放不进`int64_t`的整数按浮点保存；开头的UTF-8 BOM会被忽略
    - 带缓存的查找（可选）：要先`#include "rbtree.h"`再`#include "confc.h"`（直接使用时在同一个`.c`里定义`RBTREE_IMPLEMENTATION`，链接libcds时不用），此时ini / toml / yaml / json各有一组`init_cache` / `find_with_cache` / `free_cache` / `cache_trim`；缓存里没有的键才去文档里找，查过文档的键都会存进缓存（没找到的记成空值），下次连文档都不用再查
    - 缓存淘汰（默认不淘汰）：`xxx_init_cache(cache, capacity, max_age)` 里`capacity`是条目数上限（超了从最久没被查的删起）、`max_age`是"多少次查找没被查过就算超期"（逻辑时钟，每次查找加1），0表示不限制；`xxx_cache_trim(cache)`显式清一次超期条目并返回删掉的条数，存新条目时也会顺带清一次；上限和期限只能在init时给，要改先`free_cache`再`init_cache`
    - 缓存类型`xxx_cache_t`是`{rbtree_t tree; clock; capacity; max_age}`（不是裸的`rbtree_t`）；缓存里存的是指向文档里那个值的指针，文档被改动或卸载之后缓存就失效了（缓存里的"没找到"也一样：文档后来补上了这个键，也要`free_cache`或等它被淘汰之后才会重新查）；缓存必须先`init_cache`再用，要复用或改上限先`free_cache`；`file`为`NULL`时没有文档可查，不往缓存里记
@@ -53,6 +54,7 @@ int main(void){
 }
 ~~~
 
+- `qjson_integer_t.v` 使用 `int64_t`。不带小数点和指数且在有符号 64 位范围内的整数在 Windows x64 上也能精确解析，转为 `confc_t` 时保留原值。超出范围的整数按 `double` 保存，可能舍入。升级后请重新编译库和调用方。
 - `qjson_load(char *file)` 接受以 NUL 结尾的可写 JSON 文本。解析失败时 root 为 NULL，输入仍可能被修改。键和字符串值直接指向原缓冲区，转义原地解码。节点和容器单独分配。卸载前请保持缓冲区有效且不修改，`qjson_unload` 不释放缓冲区。
 - 对象按输入顺序保存，重复键查找取最后一项。`qjson_find` 按点分段，数组下标从 0 开始，找不到返回 NULL。空键、含点或 NUL 的键可遍历 `qjson_object_t.pairs` 并按 `key_size` 比较。字符串值按 `qjson_string_t.size` 读取。
 - 在 qjson.h 前包含 rbtree.h 可用 `qjson_cache_t`。用 `qjson_init_cache(&cache,capacity,max_age)` 初始化，`qjson_find_with_cache(&doc,&cache,path)` 查找，`qjson_cache_trim(&cache)` 清理过期项。容量和期限为 0 表示不限。缓存复制查询路径并借用节点，每份文档单独使用，卸载前调用 `qjson_free_cache(&cache)`。

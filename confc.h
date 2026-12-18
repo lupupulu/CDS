@@ -9,6 +9,7 @@ typedef long ssize_t;
 #endif
 
 #include <stdio.h>
+#include <stdint.h>
 
 /* write() / ssize_t 这套 POSIX 接口在 Windows、BeOS 上没有，用到它的 ini_write_fd
    在这些平台不参与编译。公开段不能含 POSIX 头，所以只能按平台宏判断；
@@ -112,15 +113,15 @@ char *confc_parse_esc_all(const char *str);
 char *confc_ex_parse_esc_all(const char *str,size_t *n);
 
 /**
- * @brief 把字符串转成 long，按 C 规则（strict=0）。
+ * @brief 把字符串转成 64 位有符号整数，按 C 规则（strict=0）。
  *
  * @param[in] str 输入字符串
  * @return 解析出的整数；解析失败返回 0
  */
-long confc_str_to_int(const char *str);
+int64_t confc_str_to_int(const char *str);
 
 /**
- * @brief 把字符串转成 long。
+ * @brief 把字符串转成 64 位有符号整数。
  *
  * strict=0 按 C 规则：可选正负号、0x 十六进制、前导 0 八进制、十进制，末尾
  * 可以跟 u/l/ul/ull 等后缀，数字里不允许下划线。
@@ -133,7 +134,7 @@ long confc_str_to_int(const char *str);
  * @param[in]  strict 非 0 表示启用 TOML 规则
  * @return 解析出的整数（error 为 2 时返回已经解析到的部分）
  */
-long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict);
+int64_t confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict);
 
 /**
  * @brief 把字符串转成 double，按 C 规则（strict=0）。
@@ -265,9 +266,9 @@ char *confc_take_string(confc_type_t *tp);
 
 typedef struct {
     confc_type_t tp;
-    long v;
+    int64_t v;
 }confc_integer_t;
-long confc_take_integer(confc_type_t *tp);
+int64_t confc_take_integer(confc_type_t *tp);
 
 typedef struct {
     confc_type_t tp;
@@ -489,6 +490,7 @@ size_t json_cache_trim(json_cache_t *cache);
 #define CONFC_IS_SEP(c) ((c)=='/')
 #endif
 #include <limits.h>
+#include <inttypes.h>
 #include <math.h>
 #include <time.h>
 #include <stdarg.h>
@@ -743,7 +745,7 @@ char *confc_take_string(confc_type_t *tp){
     return ((confc_string_t *)tp)->str;
 }
 
-long confc_take_integer(confc_type_t *tp){
+int64_t confc_take_integer(confc_type_t *tp){
     if(tp==NULL||*tp!=CONFC_INTEGER){
         return 0;
     }
@@ -1524,7 +1526,20 @@ static size_t confc_int_suffix(const char *str,size_t used){
     return used;
 }
 
-static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
+/* INT64_MIN 的绝对值不能用 int64_t 表示，先在无符号范围内判断。 */
+static int confc_signed_integer(uint64_t acc,int neg,int64_t *out){
+    if(acc>(uint64_t)INT64_MAX+(uint64_t)neg){
+        return 0;
+    }
+    if(acc>(uint64_t)INT64_MAX){
+        *out=INT64_MIN;
+    }else{
+        *out=neg?-(int64_t)acc:(int64_t)acc;
+    }
+    return 1;
+}
+
+static int64_t confc_parse_toml_int(const char *str,size_t *used,int *complete){
     const char *p=str;
     int neg=0;
     if(*p=='+'||*p=='-'){
@@ -1544,7 +1559,7 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
         p+=2;
     }
 
-    unsigned long acc=0;
+    uint64_t acc=0;
     size_t digits=0;
     int overflow=0;
     int underscore=0;
@@ -1571,41 +1586,29 @@ static long confc_parse_toml_int(const char *str,size_t *used,int *complete){
             break;
         }
         underscore=0;
-        if(acc>(~0UL-(unsigned long)d)/(unsigned long)base){
+        if(acc>(UINT64_MAX-(uint64_t)d)/(uint64_t)base){
             overflow=1;
         }
-        acc=acc*(unsigned long)base+(unsigned long)d;
+        acc=acc*(uint64_t)base+(uint64_t)d;
         digits++;
         p++;
     }
 
-    long value=0;
+    int64_t value=0;
     if(digits>0&&!underscore){
         *used=(size_t)(p-str);
-        *complete=1;
-        if(neg){
-            if(overflow||acc>((unsigned long)LONG_MAX)+1UL){
-                *complete=0;
-                value=LONG_MIN;
-            }else{
-                value=(long)(0-acc);
-            }
-        }else{
-            if(overflow||acc>(unsigned long)LONG_MAX){
-                *complete=0;
-                value=LONG_MAX;
-            }else{
-                value=(long)acc;
-            }
+        *complete=!overflow&&confc_signed_integer(acc,neg,&value);
+        if(!*complete){
+            value=neg?INT64_MIN:INT64_MAX;
         }
     }
     return value;
 }
 
-long confc_str_to_int(const char *str){
+int64_t confc_str_to_int(const char *str){
     return confc_ex_str_to_int(str,NULL,NULL,0);
 }
-long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
+int64_t confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
     if(n!=NULL){
         *n=0;
     }
@@ -1616,21 +1619,19 @@ long confc_ex_str_to_int(const char *str,size_t *n,int *error,int strict){
         return 0;
     }
 
-    long value=0;
+    int64_t value=0;
     size_t used=0;
     int complete=0;
 
     if(!strict){
         errno=0;
         char *end=NULL;
-        value=strtol(str,&end,0);
+        intmax_t parsed=strtoimax(str,&end,0);
         if(end!=str){
             used=(size_t)(end-str);
-            complete=1;
+            complete=errno!=ERANGE&&parsed>=INT64_MIN&&parsed<=INT64_MAX;
+            value=complete?(int64_t)parsed:(parsed<0?INT64_MIN:INT64_MAX);
             used=confc_int_suffix(str,used);
-            if(errno==ERANGE){
-                complete=0;
-            }
         }
     }else{
         value=confc_parse_toml_int(str,&used,&complete);
@@ -2755,7 +2756,7 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
     int err=0;
 
     /* 整数 */
-    long iv=confc_ex_str_to_int(&file[i],&n,&err,1);
+    int64_t iv=confc_ex_str_to_int(&file[i],&n,&err,1);
     if(err!=2&&n>0&&toml_value_end(file[i+n])){
         confc_integer_t *it;
         CONFC_MALLOC(it,sizeof(confc_integer_t),return NULL);
@@ -3342,7 +3343,7 @@ static int yaml_text_is(const char *str,size_t len,const char *lit){
     return strlen(lit)==len&&memcmp(str,lit,len)==0;
 }
 
-static int yaml_parse_plain_int(const char *str,size_t len,long *out){
+static int yaml_parse_plain_int(const char *str,size_t len,int64_t *out){
     size_t k=0;
     int neg=0;
     if(k<len&&(str[k]=='+'||str[k]=='-')){
@@ -3359,7 +3360,7 @@ static int yaml_parse_plain_int(const char *str,size_t len,long *out){
         k+=2;
     }
 
-    unsigned long acc=0;
+    uint64_t acc=0;
     int overflow=0;
     size_t digits=0;
     while(k<len){
@@ -3375,10 +3376,10 @@ static int yaml_parse_plain_int(const char *str,size_t len,long *out){
         if(d<0||d>=base){
             return 0;
         }
-        if(acc>(~(unsigned long)0-(unsigned long)d)/(unsigned long)base){
+        if(acc>(UINT64_MAX-(uint64_t)d)/(uint64_t)base){
             overflow=1;
         }
-        acc=acc*(unsigned long)base+(unsigned long)d;
+        acc=acc*(uint64_t)base+(uint64_t)d;
         digits++;
         k++;
     }
@@ -3386,18 +3387,7 @@ static int yaml_parse_plain_int(const char *str,size_t len,long *out){
     if(digits==0||overflow){
         return 0;
     }
-    if(neg){
-        if(acc>(unsigned long)LONG_MAX+1UL){
-            return 0;
-        }
-        *out=(long)(0-acc);
-    }else{
-        if(acc>(unsigned long)LONG_MAX){
-            return 0;
-        }
-        *out=(long)acc;
-    }
-    return 1;
+    return confc_signed_integer(acc,neg,out);
 }
 
 static int yaml_parse_plain_float(const char *str,size_t len,double *out){
@@ -3486,7 +3476,7 @@ static confc_type_t *yaml_make_plain(const char *str,size_t len){
         return (confc_type_t *)value;
     }
 
-    long iv=0;
+    int64_t iv=0;
     if(yaml_parse_plain_int(str,len,&iv)){
         confc_integer_t *value;
         CONFC_MALLOC(value,sizeof(confc_integer_t),return NULL);
@@ -4687,9 +4677,9 @@ static confc_type_t *json_make_string(char *text,size_t size){
     return value;
 }
 
-/* 把已经过文法校验的十进制整数文本（-?(0|[1-9][0-9]*)）转成 long；
-   放不进 long 时返回 0，由调用方退化成浮点 */
-static int json_text_to_long(const char *text,size_t len,long *out){
+/* 把已经过文法校验的十进制整数文本（-?(0|[1-9][0-9]*)）转成 int64_t；
+   放不进 int64_t 时返回 0，由调用方退化成浮点 */
+static int json_text_to_int64(const char *text,size_t len,int64_t *out){
     size_t k=0;
     int neg=0;
     if(text[k]=='-'){
@@ -4697,27 +4687,16 @@ static int json_text_to_long(const char *text,size_t len,long *out){
         k++;
     }
 
-    unsigned long acc=0;
+    uint64_t acc=0;
     for(;k<len;k++){
-        unsigned long d=(unsigned long)(text[k]-'0');
-        if(acc>(~(unsigned long)0-d)/10){
+        uint64_t d=(uint64_t)(text[k]-'0');
+        if(acc>(UINT64_MAX-d)/10){
             return 0;
         }
         acc=acc*10+d;
     }
 
-    if(neg){
-        if(acc>(unsigned long)LONG_MAX+1UL){
-            return 0;
-        }
-        *out=(long)(0-acc);
-    }else{
-        if(acc>(unsigned long)LONG_MAX){
-            return 0;
-        }
-        *out=(long)acc;
-    }
-    return 1;
+    return confc_signed_integer(acc,neg,out);
 }
 
 /* 浮点交给 strtod：文本已经过文法校验，strtod 不会越出这段文本 */
@@ -4737,7 +4716,7 @@ static confc_type_t *json_make_float(const char *text,size_t len){
 
 /* 解析一个数字，严格按 RFC 8259 的文法：
    -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
-   没有小数部分和指数的记成 CONFC_INTEGER，放不进 long 时退化成 CONFC_FLOAT。
+   没有小数部分和指数的记成 CONFC_INTEGER，放不进 int64_t 时退化成 CONFC_FLOAT。
    数字后面该是分隔符，交给调用方检查 */
 static confc_type_t *json_parse_number(const char *file,size_t *i){
 #define i (*i)
@@ -4787,8 +4766,8 @@ static confc_type_t *json_parse_number(const char *file,size_t *i){
     }
 
     confc_type_t *value=NULL;
-    long iv=0;
-    if(!is_float&&json_text_to_long(&file[start],j-start,&iv)){
+    int64_t iv=0;
+    if(!is_float&&json_text_to_int64(&file[start],j-start,&iv)){
         value=confc_new_node(sizeof(confc_integer_t),CONFC_INTEGER);
         if(value!=NULL){
             ((confc_integer_t *)value)->v=iv;
@@ -5057,7 +5036,7 @@ static void confc_out_write(confc_out_t *out,const char *s,size_t n){
     out->failed|=da_add_range(sizeof(char),out->mem,s,n);
 }
 
-/* 格式化后走同一条输出路径；缓冲区按最长的输出（日期时间、%ld、%.17g）留足 */
+/* 格式化后走同一条输出路径；缓冲区按最长的输出（日期时间、64 位整数、%.17g）留足 */
 static void confc_out_fmt(confc_out_t *out,const char *fmt,...){
     char buf[128];
     va_list ap;
@@ -5268,7 +5247,7 @@ static void confc_toml_value(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_TOML);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%" PRId64,((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,0);
@@ -5382,7 +5361,7 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_YAML);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%" PRId64,((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,1);
@@ -5537,7 +5516,7 @@ static void confc_json_value(confc_out_t *out,confc_type_t *v){
         confc_write_string(out,((confc_string_t *)v)->str,((confc_string_t *)v)->size,CONFC_QUOTE_JSON);
         break;
     case CONFC_INTEGER:
-        confc_out_fmt(out,"%ld",((confc_integer_t *)v)->v);
+        confc_out_fmt(out,"%" PRId64,((confc_integer_t *)v)->v);
         break;
     case CONFC_FLOAT:
         confc_write_float(out,((confc_float_t *)v)->v,0);

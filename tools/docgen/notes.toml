@@ -207,10 +207,10 @@ brief = 'confc_pair_t 的别名。'
 brief = 'confc_string_t 的别名（JSON 字符串值）。'
 
 [types.json_integer_t]
-brief = 'confc_integer_t 的别名（JSON 整数值）。没有小数部分和指数、且放得进 long 的数字记成整数。'
+brief = 'confc_integer_t 的别名（JSON 整数值）。没有小数部分和指数、且放得进 int64_t 的数字记成整数。'
 
 [types.json_float_t]
-brief = 'confc_float_t 的别名（JSON 浮点值）。带小数部分或指数的数字，以及放不进 long 的整数记成浮点。'
+brief = 'confc_float_t 的别名（JSON 浮点值）。带小数部分或指数的数字，以及放不进 int64_t 的整数记成浮点。'
 
 [types.json_boolean_t]
 brief = 'confc_boolean_t 的别名（JSON 布尔值）。'
@@ -665,7 +665,7 @@ brief = '对象里的一条键值对。key 指向输入缓冲区，key_size 是�
 brief = '字符串值。str 指向缓冲区里解码后的文本，size 是解码后的字节数（可含 NUL）；缓冲区归调用者。'
 
 [types.qjson_integer_t]
-brief = '整数值。'
+brief = '64 位有符号整数值，超出范围的整数按浮点数保存。'
 
 [types.qjson_float_t]
 brief = '浮点值。'
