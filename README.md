@@ -51,7 +51,7 @@
 int main(void){
     char file[]="{\"items\":[\"a\\u0000b\"]}";
     qjson_t doc=qjson_load(file);
-    qjson_type_t *v=qjson_find(doc.root,"items.0");
+    qjson_type_t *v=qjson_find(doc.root,"items[0]");
     int ok=v&&*v==QJSON_STRING&&((qjson_string_t *)v)->size==3;
     qjson_unload(&doc);
     return ok?0:1;
@@ -59,7 +59,7 @@ int main(void){
 ~~~
 
 - `qjson_load(char *file)` 接受以 NUL 结尾的可写 JSON 文本。解析失败时 root 为 NULL，输入仍可能被修改。键和字符串值直接指向原缓冲区，转义原地解码。节点和容器单独分配。卸载前请保持缓冲区有效且不修改，`qjson_unload` 不释放缓冲区。
-- 对象按输入顺序保存，重复键查找取最后一项。`qjson_find` 按点分段，数组下标从 0 开始，找不到返回 NULL。空键、含点或 NUL 的键可遍历 `qjson_object_t.pairs` 并按 `key_size` 比较。字符串值按 `qjson_string_t.size` 读取。
+- 对象按输入顺序保存，重复键查找取最后一项。`qjson_find` 用 JS 风格路径：对象键用 `.` 分段，数组元素写成 `[下标]`（如 `items[0]`、`items[-1]`），下标从 0 开始，负数从末尾倒数，不支持 `*` / `?` 通配符，找不到返回 NULL。空键、含 `.` / `[` 或 NUL 的键可遍历 `qjson_object_t.pairs` 并按 `key_size` 比较。字符串值按 `qjson_string_t.size` 读取。
 - 在 qjson.h 前包含 rbtree.h 可用 `qjson_cache_t`。用 `qjson_init_cache(&cache,capacity,max_age)` 初始化，`qjson_find_with_cache(&doc,&cache,path)` 查找，`qjson_cache_trim(&cache)` 清理过期项。容量和期限为 0 表示不限。缓存复制查询路径并借用节点，每份文档单独使用，卸载前调用 `qjson_free_cache(&cache)`。
 - 在 confc.h 前包含 qjson.h 可用 `confc_from_qjson(&doc)` 深拷贝为独立的 `confc_t`。转换后键有序，重复键取最后一项。键含 NUL 或分配失败时返回空树。用 `confc_unload` 释放副本。
 

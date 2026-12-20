@@ -57,7 +57,7 @@ typedef struct {
 }qjson_t;
 
 /* 原地解码，即使失败也可能修改 file。键和字符串借用缓冲区，卸载前须保持有效。
-   对象保留输入顺序和重复键，点分路径查找取最后一个匹配项。 */
+   对象保留输入顺序和重复键，路径查找（如 a.b[0]）取最后一个匹配项。 */
 qjson_t qjson_load(char *file);
 qjson_type_t *qjson_find(qjson_type_t *root,const char *key);
 void qjson_unload(qjson_t *doc);
@@ -92,26 +92,42 @@ static qjson_type_t *qjson_parse_value(char *file,size_t *i,int depth);
 static qjson_type_t *qjson_parse_array(char *file,size_t *i,int depth);
 static qjson_type_t *qjson_parse_object(char *file,size_t *i,int depth);
 
-static qjson_type_t *qjson_index_at(qjson_type_t **items,size_t size,const char *seg,size_t len){
-    if(items==NULL){
+/* 解析 p 处的下标（p 指向 '[' 之后），成功时把最终下标写进 *idx 并返回 ']' 之后的位置。
+   只接受十进制数字，可以带一个前导 '-' 表示从末尾倒数；空、越界或溢出都返回 NULL */
+static const char *qjson_parse_index(const char *p,size_t size,size_t *idx){
+    int neg=0;
+    if(*p=='-'){
+        neg=1;
+        p++;
+    }
+    if(*p<'0'||*p>'9'){
         return NULL;
     }
-    size_t idx=0;
-    for(size_t k=0;k<len;k++){
-        char c=seg[k];
-        if(c<'0'||c>'9'){
+    size_t mag=0;
+    while(*p>='0'&&*p<='9'){
+        size_t d=(size_t)(*p-'0');
+        if(mag>(~(size_t)0-d)/10){
             return NULL;
         }
-        size_t d=(size_t)(c-'0');
-        if(idx>(~(size_t)0-d)/10){
-            return NULL;
-        }
-        idx=idx*10+d;
+        mag=mag*10+d;
+        p++;
     }
-    if(idx>=size){
+    if(*p!=']'){
         return NULL;
     }
-    return items[idx];
+    p++;
+    if(neg&&mag!=0){
+        if(mag>size){
+            return NULL;
+        }
+        *idx=size-mag;
+    }else{
+        if(mag>=size){
+            return NULL;
+        }
+        *idx=mag;
+    }
+    return p;
 }
 
 static size_t qjson_utf8_encode(unsigned long code,char *out){
@@ -703,28 +719,46 @@ qjson_type_t *qjson_find(qjson_type_t *root,const char *key){
     qjson_type_t *cur=root;
     const char *p=key;
     for(;;){
-        const char *dot=strchr(p,'.');
-        size_t len=dot?(size_t)(dot-p):strlen(p);
-        if(len==0){
-            return NULL;   /* 空段：开头/结尾/连续的 '.' */
-        }
-
-        if(*cur==QJSON_OBJECT){
-            cur=qjson_get((qjson_object_t *)cur,p,len);
-        }else if(*cur==QJSON_ARRAY){
+        if(*p=='['){
+            if(*cur!=QJSON_ARRAY){
+                return NULL;
+            }
             qjson_array_t *arr=(qjson_array_t *)cur;
-            cur=qjson_index_at(arr->items,arr->size,p,len);
+            size_t idx;
+            p=qjson_parse_index(p+1,arr->size,&idx);
+            if(p==NULL){
+                return NULL;
+            }
+            cur=arr->items[idx];
         }else{
-            return NULL;   /* 标量值下面没有子键 */
+            const char *end=p;
+            while(*end!='\0'&&*end!='.'&&*end!='['){
+                end++;
+            }
+            if(end==p||*cur!=QJSON_OBJECT){
+                return NULL;
+            }
+            cur=qjson_get((qjson_object_t *)cur,p,(size_t)(end-p));
+            p=end;
         }
         if(cur==NULL){
             return NULL;
         }
 
-        if(dot==NULL){
+        if(*p=='\0'){
             return cur;
         }
-        p=dot+1;
+        if(*p=='['){
+            continue;
+        }
+        if(*p=='.'){
+            p++;
+            if(*p=='\0'||*p=='.'||*p=='['){
+                return NULL;   /* 空段：末尾的点或连续的 '.'、'.' 后直接跟 '[' */
+            }
+            continue;
+        }
+        return NULL;   /* 下标后面只能接 '.'、'[' 或结束 */
     }
 }
 

@@ -686,7 +686,7 @@ brief = '文档根；root 为 NULL 表示解析失败或空文档。'
 brief = '原地解析可写 JSON 文本。失败时 root 为 NULL，输入可能已被修改；返回的树借用输入缓冲区，用完 qjson_unload。'
 
 [functions.qjson_find]
-brief = '按点分路径查找，数组下标从 0 开始；对象重复键取最后一个；找不到返回 NULL。'
+brief = '按 JS 风格路径查找，对象键用 "." 分段，数组元素用 "[下标]" 取（支持负数从末尾倒数），不支持通配符；对象重复键取最后一个，找不到返回 NULL。'
 
 [functions.qjson_unload]
 brief = '释放节点和容器，不释放调用者的输入缓冲区；参数可为 NULL。'
