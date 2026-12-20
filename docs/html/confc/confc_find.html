@@ -6,10 +6,10 @@
 </head><body>
 <div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_find</div>
 <h1>confc_find</h1>
-<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:322</code></p>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:323</code></p>
 <p>按路径查找，key 形如 "a.b"、"items[0].name"、"items[-1]"。</p>
 <pre class="language-c"><code>confc_type_t *confc_find(confc_type_t *root, const char *key);</code></pre>
-<h2>说明</h2><p>表按名字取键，数组用 [下标] 取元素：下标从 0 开始，负数从末尾倒数。不支持 * / ? 这类通配符。键名本身带 '.' 或 '[' 时这个函数表达不了，请用 confc_lookup_table。</p>
+<h2>说明</h2><p>表按名字取键，数组用 [下标] 取元素：下标从 0 开始，负数从末尾倒数。为兼容旧写法，数组也接受 .0、.1 这样的非负十进制下标。不支持 * / ? 这类通配符。键名本身带 '.' 或 '[' 时这个函数表达不了，请用 confc_lookup_table。</p>
 <h2>参数</h2>
 <h3>root <span class="dir">in</span></h3>
 <p>文档根节点，即 <code>toml_t</code> / <code>yaml_t</code> / <code>json_t</code> 的 root</p>

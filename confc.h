@@ -312,6 +312,7 @@ int confc_is_null(confc_type_t *tp);
  * @brief 按路径查找，key 形如 "a.b"、"items[0].name"、"items[-1]"。
  *
  * 表按名字取键，数组用 [下标] 取元素：下标从 0 开始，负数从末尾倒数。
+ * 为兼容旧写法，数组也接受 .0、.1 这样的非负十进制下标。
  * 不支持 * / ? 这类通配符。键名本身带 '.' 或 '[' 时这个函数表达不了，
  * 请用 confc_lookup_table。
  *
@@ -609,6 +610,30 @@ static void *confc_index_at(void *items,size_t size,size_t idx){
     return item;
 }
 
+/* 旧版写法：点分路径里的数组段本身是十进制下标，不接受负号和其它字符 */
+static int confc_parse_legacy_index(const char *p,size_t len,size_t size,size_t *idx){
+    if(len==0){
+        return 1;
+    }
+    size_t value=0;
+    for(size_t k=0;k<len;k++){
+        char c=p[k];
+        if(c<'0'||c>'9'){
+            return 1;
+        }
+        size_t d=(size_t)(c-'0');
+        if(value>(~(size_t)0-d)/10){
+            return 1;
+        }
+        value=value*10+d;
+    }
+    if(value>=size){
+        return 1;
+    }
+    *idx=value;
+    return 0;
+}
+
 /* 把码点按 UTF-8 写进 out（至少 4 字节），返回字节数（1~4） */
 static size_t confc_utf8_encode(unsigned long code,char *out){
     size_t n=0;
@@ -761,10 +786,21 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
             while(*end!='\0'&&*end!='.'&&*end!='['){
                 end++;
             }
-            if(end==p||*cur!=CONFC_TABLE){
+            if(end==p){
                 return NULL;
             }
-            cur=confc_table_get((confc_table_t *)cur,p,(size_t)(end-p));
+            if(*cur==CONFC_TABLE){
+                cur=confc_table_get((confc_table_t *)cur,p,(size_t)(end-p));
+            }else if(*cur==CONFC_ARRAY||*cur==CONFC_ARRAY_OF_TABLES){
+                confc_array_t *arr=(confc_array_t *)cur;
+                size_t idx;
+                if(confc_parse_legacy_index(p,(size_t)(end-p),arr->size,&idx)!=0){
+                    return NULL;
+                }
+                cur=(confc_type_t *)confc_index_at(arr->items,arr->size,idx);
+            }else{
+                return NULL;
+            }
             p=end;
         }
         if(cur==NULL){
