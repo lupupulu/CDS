@@ -36,6 +36,60 @@ html_t *html_load(const char *filename);
 html_t *html_load_from(const char *file);
 void html_unload(html_t *file);
 
+typedef enum {
+    XML_NULL,
+    XML_STRING,
+    XML_ELEMENT
+}xml_type_t;
+
+typedef struct {
+    xml_type_t tp;
+    char *str;     /* 借用 xml_load 的输入缓冲区。 */
+    size_t size;   /* 字节数，不含末尾终止符 */
+}xml_string_t;
+
+typedef struct {
+    char *key;     /* 借用输入缓冲区 */
+    xml_type_t *value;  /* XML_STRING 节点 */
+    size_t key_size;
+}xml_attribute_t;
+
+typedef struct xml_element_t {
+    xml_type_t tp;
+    char *tag;     /* 借用输入缓冲区 */
+    size_t tag_size;
+    xml_attribute_t *attrs;  /* 按源顺序保存属性 */
+    size_t attr_size;
+    xml_type_t **items;  /* 按源顺序保存子节点，可为文本或元素 */
+    size_t size;
+}xml_element_t;
+
+typedef struct {
+    xml_type_t *root;
+}xml_t;
+
+/* 原地解析以 '\0' 结尾的可写 XML 文本，标签、属性、文本都借用 file 缓冲区，
+   实体原地解码，节点和容器单独分配。解析失败时 root 为 NULL，输入仍可能被修改。
+   保留源顺序（子节点和属性都不排序），卸载前须保持输入缓冲区有效且不修改。
+   用 xml_unload 释放，不释放输入缓冲区。 */
+xml_t xml_load(char *file);
+xml_t xml_load_from(char *file);
+xml_type_t *xml_find(xml_type_t *root,const char *key);
+void xml_unload(xml_t *doc);
+
+#ifdef RBTREE_H
+typedef struct {
+    rbtree_t tree;
+    size_t clock;      /* 逻辑时钟：每次查找加 1 */
+    size_t capacity;   /* 条目数上限，0 表示不限制 */
+    size_t max_age;    /* 多少次查找没被查过就淘汰，0 表示不按期限淘汰 */
+}xml_cache_t;
+void xml_init_cache(xml_cache_t *cache,size_t capacity,size_t max_age);
+xml_type_t *xml_find_with_cache(xml_t *file,xml_cache_t *cache,const char *key);
+void xml_free_cache(xml_cache_t *cache);
+size_t xml_cache_trim(xml_cache_t *cache);
+#endif
+
 #ifdef MARKUPLANG_IMPLEMENTATION
 
 #include <stdint.h>
@@ -571,6 +625,1005 @@ html_t *html_load(const char *filename){
     return doc;
 }
 
+/* ---------- XML ---------- */
+
+#define XML_MAX_DEPTH 256
+#define XML_SPACE " \t\r\n"
+
+static void xml_free_value(xml_type_t *value);
+
+static int xml_is_name_start(unsigned char c){
+    return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||c=='_'||c==':'||c>=0x80;
+}
+
+static int xml_is_name_char(unsigned char c){
+    return xml_is_name_start(c)||(c>='0'&&c<='9')||c=='-'||c=='.';
+}
+
+static int xml_is_space(char c){
+    return c==' '||c=='\t'||c=='\r'||c=='\n';
+}
+
+static int xml_valid_char(unsigned long code){
+    return code==0x9||code==0xa||code==0xd||(code>=0x20&&code<=0xd7ff)||
+        (code>=0xe000&&code<=0xfffd)||(code>=0x10000&&code<=0x10ffff);
+}
+
+static void *xml_reserve(void *items,size_t *capacity,size_t count,size_t width){
+    if(count<=*capacity){
+        return items;
+    }
+    size_t limit=(size_t)PTRDIFF_MAX/width;
+    if(count>limit){
+        html_log_err("xml_reserve: size overflow\n");
+        return NULL;
+    }
+    size_t next=*capacity<=limit/2?*capacity*2:limit;
+    if(next<count){
+        next=count;
+    }
+    void *result=realloc(items,next*width);
+    if(result==NULL){
+        html_log_err("xml_reserve: out of memory\n");
+        return NULL;
+    }
+    *capacity=next;
+    return result;
+}
+
+static xml_type_t *xml_new_string(char *str,size_t size){
+    xml_string_t *node=malloc(sizeof(*node));
+    if(node==NULL){
+        html_log_err("xml_new_string: out of memory\n");
+        return NULL;
+    }
+    node->tp=XML_STRING;
+    node->str=str;
+    node->size=size;
+    return (xml_type_t *)node;
+}
+
+static xml_element_t *xml_new_element(void){
+    xml_element_t *node=calloc(1,sizeof(*node));
+    if(node==NULL){
+        html_log_err("xml_new_element: out of memory\n");
+        return NULL;
+    }
+    node->tp=XML_ELEMENT;
+    return node;
+}
+
+static void xml_free_value(xml_type_t *value){
+    if(value==NULL){
+        return;
+    }
+    if(*value==XML_STRING){
+        free(value);
+        return;
+    }
+    if(*value!=XML_ELEMENT){
+        free(value);
+        return;
+    }
+    xml_element_t *node=(xml_element_t *)value;
+    for(size_t i=0;i<node->attr_size;i++){
+        xml_free_value(node->attrs[i].value);
+    }
+    free(node->attrs);
+    for(size_t i=0;i<node->size;i++){
+        xml_free_value(node->items[i]);
+    }
+    free(node->items);
+    free(node);
+}
+
+/* 解析结束后把借用缓冲区的字符串就地补上终止符，避免解析时破坏后面的标签。 */
+static void xml_terminate(xml_type_t *value){
+    if(value==NULL){
+        return;
+    }
+    if(*value==XML_STRING){
+        xml_string_t *s=(xml_string_t *)value;
+        s->str[s->size]='\0';
+        return;
+    }
+    if(*value!=XML_ELEMENT){
+        return;
+    }
+    xml_element_t *node=(xml_element_t *)value;
+    node->tag[node->tag_size]='\0';
+    for(size_t i=0;i<node->attr_size;i++){
+        xml_attribute_t *attr=&node->attrs[i];
+        attr->key[attr->key_size]='\0';
+        xml_terminate(attr->value);
+    }
+    for(size_t i=0;i<node->size;i++){
+        xml_terminate(node->items[i]);
+    }
+}
+
+static int xml_digit_value(unsigned char c,unsigned long base,unsigned long *digit){
+    if(c>='0'&&c<='9'){
+        *digit=(unsigned long)(c-'0');
+        return 1;
+    }
+    if(base==16&&c>='a'&&c<='f'){
+        *digit=(unsigned long)(c-'a'+10);
+        return 1;
+    }
+    if(base==16&&c>='A'&&c<='F'){
+        *digit=(unsigned long)(c-'A'+10);
+        return 1;
+    }
+    return 0;
+}
+
+/* p 指向 '&'；返回分号之后的位置，不是合法数字引用时返回 NULL。 */
+static const char *xml_decode_numeric(const char *p,const char *end,
+    unsigned char bytes[4],size_t *count){
+    const char *q=p+2;
+    unsigned long base=10;
+    if(q<end&&(*q=='x'||*q=='X')){
+        base=16;
+        q++;
+    }
+    const char *digits=q;
+    unsigned long value=0;
+    while(q<end){
+        unsigned long digit;
+        if(!xml_digit_value((unsigned char)*q,base,&digit)){
+            break;
+        }
+        if(value<=0x10ffff){
+            value=value*base+digit;
+        }
+        q++;
+    }
+    if(q==digits||q==end||*q!=';'){
+        return NULL;
+    }
+    if(!xml_valid_char(value)){
+        value=0xfffd;
+    }
+    *count=html_encode_utf8(value,bytes);
+    return q+1;
+}
+
+/* p 指向 '&'；返回分号之后的位置，不认识的名字返回 NULL。 */
+static const char *xml_decode_named(const char *p,const char *end,
+    unsigned char bytes[4],size_t *count){
+    static const struct {
+        const char *name;
+        char ch;
+    } named[]={
+        {"amp;",'&'},{"lt;",'<'},{"gt;",'>'},{"quot;",'"'},{"apos;",'\''}
+    };
+    for(size_t i=0;i<sizeof(named)/sizeof(named[0]);i++){
+        size_t length=strlen(named[i].name);
+        if((size_t)(end-(p+1))>=length&&memcmp(p+1,named[i].name,length)==0){
+            bytes[0]=(unsigned char)named[i].ch;
+            *count=1;
+            return p+1+length;
+        }
+    }
+    return NULL;
+}
+
+/* 把 [begin,end) 里的 XML 字符引用原地解码，输出不会比输入长；未知引用原样保留。 */
+static char *xml_decode(char *begin,char *end){
+    char *p=begin;
+    char *out=begin;
+    while(p<end){
+        if(*p!='&'){
+            *out++=*p++;
+            continue;
+        }
+        unsigned char bytes[4];
+        size_t count=0;
+        const char *after;
+        if(p+1<end&&p[1]=='#'){
+            after=xml_decode_numeric(p,end,bytes,&count);
+        }else{
+            after=xml_decode_named(p,end,bytes,&count);
+        }
+        if(after==NULL){
+            *out++=*p++;
+            continue;
+        }
+        for(size_t i=0;i<count;i++){
+            *out++=(char)bytes[i];
+        }
+        p=(char *)after;
+    }
+    return out;
+}
+
+static char *xml_skip_comment(char *p){
+    char *end=strstr(p+4,"-->");
+    if(end==NULL){
+        html_log_err("xml: unterminated comment\n");
+        return NULL;
+    }
+    return end+3;
+}
+
+static char *xml_skip_pi(char *p){
+    char *end=strstr(p+2,"?>");
+    if(end==NULL){
+        html_log_err("xml: unterminated processing instruction\n");
+        return NULL;
+    }
+    return end+2;
+}
+
+/* 跳过 DOCTYPE 等 <!...> 声明；内部子集里的 '>' 靠方括号层数区分。 */
+static char *xml_skip_declaration(char *p){
+    p+=2;
+    int brackets=0;
+    while(*p!='\0'){
+        if(*p=='\''||*p=='"'){
+            char quote=*p++;
+            p=strchr(p,quote);
+            if(p==NULL){
+                html_log_err("xml: unterminated declaration\n");
+                return NULL;
+            }
+            p++;
+            continue;
+        }
+        if(*p=='['){
+            brackets++;
+            p++;
+            continue;
+        }
+        if(*p==']'&&brackets>0){
+            brackets--;
+            p++;
+            continue;
+        }
+        if(*p=='>'&&brackets==0){
+            return p+1;
+        }
+        p++;
+    }
+    html_log_err("xml: unterminated declaration\n");
+    return NULL;
+}
+
+static int xml_append_item(xml_element_t *node,xml_type_t *item,size_t *capacity){
+    xml_type_t **items=xml_reserve(node->items,capacity,node->size+1,sizeof(*items));
+    if(items==NULL){
+        return 0;
+    }
+    node->items=items;
+    items[node->size++]=item;
+    return 1;
+}
+
+static xml_attribute_t *xml_attribute_find(xml_element_t *node,const char *name,size_t length){
+    for(size_t i=0;i<node->attr_size;i++){
+        xml_attribute_t *attr=&node->attrs[i];
+        if(attr->key_size==length&&memcmp(attr->key,name,length)==0){
+            return attr;
+        }
+    }
+    return NULL;
+}
+
+static int xml_parse_attribute(char **cursor,xml_element_t *node,size_t *capacity){
+    char *p=*cursor;
+    if(!xml_is_name_start((unsigned char)*p)){
+        html_log_err("xml_parse_attribute: invalid attribute name\n");
+        return 0;
+    }
+    char *key_begin=p++;
+    while(xml_is_name_char((unsigned char)*p)){
+        p++;
+    }
+    size_t key_size=(size_t)(p-key_begin);
+    p+=strspn(p,XML_SPACE);
+    if(*p!='='){
+        html_log_err("xml_parse_attribute: missing '='\n");
+        return 0;
+    }
+    p++;
+    p+=strspn(p,XML_SPACE);
+    char quote=*p;
+    if(quote!='"'&&quote!='\''){
+        html_log_err("xml_parse_attribute: attribute value is not quoted\n");
+        return 0;
+    }
+    p++;
+    char *value_begin=p;
+    char *value_end=strchr(p,quote);
+    if(value_end==NULL){
+        html_log_err("xml_parse_attribute: unterminated attribute value\n");
+        return 0;
+    }
+    if(xml_attribute_find(node,key_begin,key_size)!=NULL){
+        html_log_err("xml_parse_attribute: duplicate attribute\n");
+        return 0;
+    }
+    char *decoded_end=xml_decode(value_begin,value_end);
+    xml_type_t *value=xml_new_string(value_begin,(size_t)(decoded_end-value_begin));
+    if(value==NULL){
+        return 0;
+    }
+    xml_attribute_t *attrs=xml_reserve(node->attrs,capacity,node->attr_size+1,sizeof(*attrs));
+    if(attrs==NULL){
+        xml_free_value(value);
+        return 0;
+    }
+    node->attrs=attrs;
+    xml_attribute_t *attr=&attrs[node->attr_size++];
+    attr->key=key_begin;
+    attr->key_size=key_size;
+    attr->value=value;
+    *cursor=value_end+1;
+    return 1;
+}
+
+static int xml_parse_start(char **cursor,xml_element_t **out,int *closed){
+    char *p=*cursor+1;
+    if(!xml_is_name_start((unsigned char)*p)){
+        html_log_err("xml_parse_start: invalid tag name\n");
+        return 0;
+    }
+    char *tag_begin=p++;
+    while(xml_is_name_char((unsigned char)*p)){
+        p++;
+    }
+    xml_element_t *node=xml_new_element();
+    if(node==NULL){
+        return 0;
+    }
+    node->tag=tag_begin;
+    node->tag_size=(size_t)(p-tag_begin);
+    size_t capacity=0;
+    for(;;){
+        size_t spaces=strspn(p,XML_SPACE);
+        p+=spaces;
+        if(*p=='>'){
+            *cursor=p+1;
+            *closed=0;
+            *out=node;
+            return 1;
+        }
+        if(*p=='/'&&p[1]=='>'){
+            *cursor=p+2;
+            *closed=1;
+            *out=node;
+            return 1;
+        }
+        if(*p=='\0'||spaces==0){
+            html_log_err("xml_parse_start: malformed start tag\n");
+            xml_free_value((xml_type_t *)node);
+            return 0;
+        }
+        char *next=p;
+        if(!xml_parse_attribute(&next,node,&capacity)){
+            xml_free_value((xml_type_t *)node);
+            return 0;
+        }
+        p=next;
+    }
+}
+
+static int xml_add_text(xml_element_t *node,char *begin,char *end,size_t *capacity,int decode){
+    if(decode){
+        end=xml_decode(begin,end);
+    }
+    if(end==begin){
+        return 1;
+    }
+    xml_type_t *text=xml_new_string(begin,(size_t)(end-begin));
+    if(text==NULL){
+        return 0;
+    }
+    if(!xml_append_item(node,text,capacity)){
+        xml_free_value(text);
+        return 0;
+    }
+    return 1;
+}
+
+static int xml_parse_text(char **cursor,xml_element_t *node,size_t *capacity){
+    char *p=*cursor;
+    char *begin=p;
+    while(*p!='\0'&&*p!='<'){
+        p++;
+    }
+    if(*p=='\0'){
+        html_log_err("xml_parse_text: unclosed element\n");
+        return 0;
+    }
+    *cursor=p;
+    return xml_add_text(node,begin,p,capacity,1);
+}
+
+static int xml_parse_end_tag(char **cursor,xml_element_t *node){
+    char *p=*cursor+2;
+    if(!xml_is_name_start((unsigned char)*p)){
+        html_log_err("xml_parse_end_tag: invalid end tag\n");
+        return 0;
+    }
+    char *name_begin=p++;
+    while(xml_is_name_char((unsigned char)*p)){
+        p++;
+    }
+    char *name_end=p;
+    p+=strspn(p,XML_SPACE);
+    if(*p!='>'||(size_t)(name_end-name_begin)!=node->tag_size||
+        memcmp(name_begin,node->tag,node->tag_size)!=0){
+        html_log_err("xml_parse_end_tag: mismatched end tag\n");
+        return 0;
+    }
+    *cursor=p+1;
+    return 1;
+}
+
+static int xml_parse_declaration(char **cursor,xml_element_t *node,size_t *capacity){
+    char *p=*cursor;
+    if(strncmp(p,"<!--",4)==0){
+        p=xml_skip_comment(p);
+        if(p==NULL){
+            return 0;
+        }
+        *cursor=p;
+        return 1;
+    }
+    if(strncmp(p,"<![CDATA[",9)==0){
+        char *begin=p+9;
+        char *end=strstr(begin,"]]>");
+        if(end==NULL){
+            html_log_err("xml_parse_declaration: unterminated CDATA\n");
+            return 0;
+        }
+        *cursor=end+3;
+        return xml_add_text(node,begin,end,capacity,0);
+    }
+    html_log_err("xml_parse_declaration: unexpected declaration\n");
+    return 0;
+}
+
+static xml_element_t *xml_parse_element(char **cursor,int depth){
+    xml_element_t *node=NULL;
+    int closed=0;
+    if(!xml_parse_start(cursor,&node,&closed)){
+        return NULL;
+    }
+    if(closed){
+        return node;
+    }
+    size_t capacity=0;
+    char *p=*cursor;
+    for(;;){
+        if(*p=='\0'){
+            html_log_err("xml_parse_element: unclosed element\n");
+            xml_free_value((xml_type_t *)node);
+            return NULL;
+        }
+        if(*p!='<'){
+            char *next=p;
+            if(!xml_parse_text(&next,node,&capacity)){
+                xml_free_value((xml_type_t *)node);
+                return NULL;
+            }
+            p=next;
+            continue;
+        }
+        if(p[1]=='/'){
+            char *next=p;
+            if(!xml_parse_end_tag(&next,node)){
+                xml_free_value((xml_type_t *)node);
+                return NULL;
+            }
+            *cursor=next;
+            return node;
+        }
+        if(p[1]=='!'){
+            char *next=p;
+            if(!xml_parse_declaration(&next,node,&capacity)){
+                xml_free_value((xml_type_t *)node);
+                return NULL;
+            }
+            p=next;
+            continue;
+        }
+        if(p[1]=='?'){
+            p=xml_skip_pi(p);
+            if(p==NULL){
+                xml_free_value((xml_type_t *)node);
+                return NULL;
+            }
+            continue;
+        }
+        if(depth>=XML_MAX_DEPTH){
+            html_log_err("xml_parse_element: nesting limit exceeded\n");
+            xml_free_value((xml_type_t *)node);
+            return NULL;
+        }
+        char *child_cursor=p;
+        xml_element_t *child=xml_parse_element(&child_cursor,depth+1);
+        if(child==NULL||!xml_append_item(node,(xml_type_t *)child,&capacity)){
+            xml_free_value((xml_type_t *)child);
+            xml_free_value((xml_type_t *)node);
+            return NULL;
+        }
+        p=child_cursor;
+    }
+}
+
+static xml_type_t *xml_parse_document(char *file){
+    char *p=file;
+    if(strncmp(p,"\xef\xbb\xbf",3)==0){
+        p+=3;
+    }
+    for(;;){
+        p+=strspn(p,XML_SPACE);
+        if(*p=='\0'){
+            html_log_err("xml_parse_document: missing root element\n");
+            return NULL;
+        }
+        if(strncmp(p,"<?",2)==0){
+            p=xml_skip_pi(p);
+        }else if(strncmp(p,"<!--",4)==0){
+            p=xml_skip_comment(p);
+        }else if(strncmp(p,"<!",2)==0){
+            p=xml_skip_declaration(p);
+        }else if(*p=='<'){
+            break;
+        }else{
+            html_log_err("xml_parse_document: unexpected content before root\n");
+            return NULL;
+        }
+        if(p==NULL){
+            return NULL;
+        }
+    }
+    if(p[1]=='/'||p[1]=='!'||p[1]=='?'||!xml_is_name_start((unsigned char)p[1])){
+        html_log_err("xml_parse_document: invalid root element\n");
+        return NULL;
+    }
+    xml_element_t *root=xml_parse_element(&p,1);
+    if(root==NULL){
+        return NULL;
+    }
+    for(;;){
+        p+=strspn(p,XML_SPACE);
+        if(*p=='\0'){
+            break;
+        }
+        if(strncmp(p,"<?",2)==0){
+            p=xml_skip_pi(p);
+        }else if(strncmp(p,"<!--",4)==0){
+            p=xml_skip_comment(p);
+        }else{
+            html_log_err("xml_parse_document: unexpected content after root\n");
+            xml_free_value((xml_type_t *)root);
+            return NULL;
+        }
+        if(p==NULL){
+            xml_free_value((xml_type_t *)root);
+            return NULL;
+        }
+    }
+    xml_terminate((xml_type_t *)root);
+    return (xml_type_t *)root;
+}
+
+xml_t xml_load_from(char *file){
+    xml_t doc={NULL};
+    if(file==NULL){
+        html_log_err("xml_load_from: file is NULL\n");
+        return doc;
+    }
+    doc.root=xml_parse_document(file);
+    return doc;
+}
+
+xml_t xml_load(char *file){
+    return xml_load_from(file);
+}
+
+void xml_unload(xml_t *doc){
+    if(doc==NULL){
+        return;
+    }
+    xml_free_value(doc->root);
+    doc->root=NULL;
+}
+
+/* 解析 [ 之后的下标；规则与 qjson_find 相同，支持一个前导 '-' 从末尾倒数。 */
+static const char *xml_parse_index(const char *p,size_t size,size_t *idx){
+    int neg=0;
+    if(*p=='-'){
+        neg=1;
+        p++;
+    }
+    if(*p<'0'||*p>'9'){
+        return NULL;
+    }
+    size_t mag=0;
+    while(*p>='0'&&*p<='9'){
+        size_t d=(size_t)(*p-'0');
+        if(mag>(~(size_t)0-d)/10){
+            return NULL;
+        }
+        mag=mag*10+d;
+        p++;
+    }
+    if(*p!=']'){
+        return NULL;
+    }
+    p++;
+    if(neg&&mag!=0){
+        if(mag>size){
+            return NULL;
+        }
+        *idx=size-mag;
+    }else{
+        if(mag>=size){
+            return NULL;
+        }
+        *idx=mag;
+    }
+    return p;
+}
+
+static const char *xml_segment_end(const char *p){
+    while(*p!='\0'&&*p!='.'&&*p!='['){
+        p++;
+    }
+    return p;
+}
+
+/* tag_size 为 0 时匹配任意元素；index 为 (size_t)-1 时只统计数量。 */
+static xml_type_t *xml_select_child(xml_element_t *node,const char *tag,size_t tag_size,
+    size_t index,size_t *count){
+    size_t seen=0;
+    xml_type_t *found=NULL;
+    for(size_t i=0;i<node->size;i++){
+        xml_type_t *item=node->items[i];
+        if(item==NULL||*item!=XML_ELEMENT){
+            continue;
+        }
+        if(tag_size>0){
+            xml_element_t *child=(xml_element_t *)item;
+            if(child->tag_size!=tag_size||memcmp(child->tag,tag,tag_size)!=0){
+                continue;
+            }
+        }
+        if(index!=(size_t)-1&&seen==index){
+            found=item;
+        }
+        seen++;
+    }
+    if(count!=NULL){
+        *count=seen;
+    }
+    return found;
+}
+
+static xml_type_t *xml_text_node(xml_element_t *node){
+    xml_type_t *first=NULL;
+    for(size_t i=0;i<node->size;i++){
+        xml_type_t *item=node->items[i];
+        if(item==NULL||*item!=XML_STRING){
+            continue;
+        }
+        if(first==NULL){
+            first=item;
+        }
+        xml_string_t *s=(xml_string_t *)item;
+        int blank=1;
+        for(size_t j=0;j<s->size;j++){
+            if(!xml_is_space(s->str[j])){
+                blank=0;
+                break;
+            }
+        }
+        if(!blank){
+            return item;
+        }
+    }
+    return first;
+}
+
+static int xml_find_segment(xml_type_t **current,const char **cursor){
+    xml_type_t *cur=*current;
+    const char *p=*cursor;
+    if(cur==NULL){
+        return 0;
+    }
+    if(*p=='['){
+        if(*cur!=XML_ELEMENT){
+            return 0;
+        }
+        xml_element_t *node=(xml_element_t *)cur;
+        size_t count=0;
+        xml_select_child(node,NULL,0,(size_t)-1,&count);
+        size_t idx;
+        const char *after=xml_parse_index(p+1,count,&idx);
+        if(after==NULL){
+            return 0;
+        }
+        xml_type_t *next=xml_select_child(node,NULL,0,idx,NULL);
+        if(next==NULL){
+            return 0;
+        }
+        *current=next;
+        *cursor=after;
+        return 1;
+    }
+    if(*p=='@'){
+        const char *name=p+1;
+        const char *end=xml_segment_end(name);
+        if(end==name||*cur!=XML_ELEMENT){
+            return 0;
+        }
+        xml_attribute_t *attr=xml_attribute_find(
+            (xml_element_t *)cur,name,(size_t)(end-name));
+        if(attr==NULL){
+            return 0;
+        }
+        *current=attr->value;
+        *cursor=end;
+        return 1;
+    }
+    if(*p=='#'){
+        const char *end=xml_segment_end(p);
+        if((size_t)(end-p)!=5||memcmp(p,"#text",5)!=0||*cur!=XML_ELEMENT){
+            return 0;
+        }
+        xml_type_t *next=xml_text_node((xml_element_t *)cur);
+        if(next==NULL){
+            return 0;
+        }
+        *current=next;
+        *cursor=end;
+        return 1;
+    }
+    const char *end=xml_segment_end(p);
+    size_t length=(size_t)(end-p);
+    if(length==0||*cur!=XML_ELEMENT){
+        return 0;
+    }
+    xml_element_t *node=(xml_element_t *)cur;
+    size_t count=0;
+    xml_select_child(node,p,length,(size_t)-1,&count);
+    if(*end=='['){
+        size_t idx;
+        const char *after=xml_parse_index(end+1,count,&idx);
+        if(after==NULL){
+            return 0;
+        }
+        xml_type_t *next=xml_select_child(node,p,length,idx,NULL);
+        if(next==NULL){
+            return 0;
+        }
+        *current=next;
+        *cursor=after;
+        return 1;
+    }
+    if(count>0){
+        *current=xml_select_child(node,p,length,count-1,NULL);
+        *cursor=end;
+        return 1;
+    }
+    xml_attribute_t *attr=xml_attribute_find(node,p,length);
+    if(attr==NULL){
+        return 0;
+    }
+    *current=attr->value;
+    *cursor=end;
+    return 1;
+}
+
+static const char *xml_skip_root_tag(xml_type_t *root,const char *key,int *matched){
+    *matched=0;
+    if(root==NULL||*root!=XML_ELEMENT){
+        return key;
+    }
+    xml_element_t *node=(xml_element_t *)root;
+    const char *end=xml_segment_end(key);
+    if((size_t)(end-key)!=node->tag_size||memcmp(key,node->tag,node->tag_size)!=0||
+        (*end!='\0'&&*end!='.'&&*end!='[')){
+        return key;
+    }
+    *matched=1;
+    if(*end=='\0'){
+        return end;
+    }
+    if(*end=='.'){
+        if(end[1]=='\0'||end[1]=='.'||end[1]=='['){
+            return NULL;
+        }
+        return end+1;
+    }
+    return end;
+}
+
+xml_type_t *xml_find(xml_type_t *root,const char *key){
+    if(root==NULL||key==NULL||key[0]=='\0'){
+        return NULL;
+    }
+    int matched=0;
+    const char *p=xml_skip_root_tag(root,key,&matched);
+    if(p==NULL){
+        return NULL;
+    }
+    xml_type_t *cur=root;
+    if(matched&&*p=='\0'){
+        return cur;
+    }
+    for(;;){
+        if(!xml_find_segment(&cur,&p)){
+            return NULL;
+        }
+        if(*p=='\0'){
+            return cur;
+        }
+        if(*p=='.'){
+            p++;
+            if(*p=='\0'||*p=='.'||*p=='['){
+                return NULL;
+            }
+            continue;
+        }
+        if(*p=='['){
+            continue;
+        }
+        return NULL;
+    }
+}
+
+#ifdef RBTREE_H
+typedef struct {
+    void *ptr;
+    size_t last;
+}xml_cache_entry_t;
+
+typedef rbtree_key_t(char *,xml_cache_entry_t) xml_cache_pair_t;
+
+static int xml_cache_cmp(void *a,void *b){
+    return strcmp(*(char **)a,*(char **)b);
+}
+
+static void xml_cache_init(xml_cache_t *cache,size_t capacity,size_t max_age){
+    if(cache==NULL){
+        html_log_err("xml_cache_init: cache is NULL\n");
+        return;
+    }
+    if(rbtree_init(&cache->tree,sizeof(char *),sizeof(xml_cache_entry_t),xml_cache_cmp)!=0){
+        html_log_err("xml_cache_init: init failed\n");
+    }
+    cache->clock=0;
+    cache->capacity=capacity;
+    cache->max_age=max_age;
+}
+
+static int xml_cache_get(xml_cache_t *cache,const char *key,void **out){
+    if(cache==NULL||key==NULL){
+        return 0;
+    }
+    cache->clock++;
+    char *k=(char *)key;
+    xml_cache_pair_t *pair=(xml_cache_pair_t *)rbtree_find(&cache->tree,&k);
+    if(pair==NULL){
+        return 0;
+    }
+    pair->value.last=cache->clock;
+    *out=pair->value.ptr;
+    return 1;
+}
+
+static void xml_cache_erase(xml_cache_t *cache,char *k){
+    rbtree_erase(&cache->tree,&k);
+    free(k);
+}
+
+static size_t xml_cache_drop_expired(xml_cache_t *cache){
+    if(cache==NULL||cache->max_age==0){
+        return 0;
+    }
+    size_t removed=0;
+    for(size_t i=0;i<rbtree_size(&cache->tree);){
+        xml_cache_pair_t *pair=(xml_cache_pair_t *)rbtree_at(&cache->tree,i);
+        if(pair==NULL){
+            break;
+        }
+        if(cache->clock-pair->value.last>cache->max_age){
+            xml_cache_erase(cache,pair->key);
+            removed++;
+        }else{
+            i++;
+        }
+    }
+    return removed;
+}
+
+static void xml_cache_enforce_capacity(xml_cache_t *cache){
+    if(cache==NULL){
+        return;
+    }
+    while(cache->capacity>0&&rbtree_size(&cache->tree)>cache->capacity){
+        xml_cache_pair_t *oldest=NULL;
+        for(size_t i=0;i<rbtree_size(&cache->tree);i++){
+            xml_cache_pair_t *pair=(xml_cache_pair_t *)rbtree_at(&cache->tree,i);
+            if(pair!=NULL&&(oldest==NULL||pair->value.last<oldest->value.last)){
+                oldest=pair;
+            }
+        }
+        if(oldest==NULL){
+            break;
+        }
+        xml_cache_erase(cache,oldest->key);
+    }
+}
+
+static void xml_cache_put(xml_cache_t *cache,const char *key,void *value){
+    if(cache==NULL||key==NULL){
+        return;
+    }
+    xml_cache_drop_expired(cache);
+    xml_cache_pair_t pair;
+    pair.key=malloc(strlen(key)+1);
+    if(pair.key==NULL){
+        html_log_err("xml_cache_put: malloc %zu bytes failed\n",strlen(key)+1);
+        return;
+    }
+    strcpy(pair.key,key);
+    pair.value.ptr=value;
+    pair.value.last=cache->clock;
+    int rc=rbtree_insert(&cache->tree,&pair);
+    if(rc==127){
+        html_log_err("xml_cache_put: insert failed\n");
+    }
+    if(rc!=0){
+        free(pair.key);
+    }
+    xml_cache_enforce_capacity(cache);
+}
+
+static void xml_cache_free(xml_cache_t *cache){
+    if(cache==NULL){
+        html_log_err("xml_cache_free: cache is NULL\n");
+        return;
+    }
+    size_t size=rbtree_size(&cache->tree);
+    for(size_t i=0;i<size;i++){
+        xml_cache_pair_t *pair=(xml_cache_pair_t *)rbtree_at(&cache->tree,i);
+        free(pair->key);
+    }
+    rbtree_clear(&cache->tree);
+}
+
+void xml_init_cache(xml_cache_t *cache,size_t capacity,size_t max_age){
+    xml_cache_init(cache,capacity,max_age);
+}
+
+xml_type_t *xml_find_with_cache(xml_t *file,xml_cache_t *cache,const char *key){
+    void *hit=NULL;
+    if(xml_cache_get(cache,key,&hit)){
+        return (xml_type_t *)hit;
+    }
+    xml_type_t *value=file==NULL?NULL:xml_find(file->root,key);
+    if(file!=NULL){
+        xml_cache_put(cache,key,value);
+    }
+    return value;
+}
+
+void xml_free_cache(xml_cache_t *cache){
+    xml_cache_free(cache);
+}
+
+size_t xml_cache_trim(xml_cache_t *cache){
+    return xml_cache_drop_expired(cache);
+}
+#endif
+
 #undef HTML_TAG_IN
 #undef HTML_IS_MARKUP
 #undef HTML_IS_NAME_CHAR
@@ -578,6 +1631,8 @@ html_t *html_load(const char *filename){
 #undef HTML_ASCII_LOWER
 #undef HTML_SPACE
 #undef HTML_MAX_DEPTH
+#undef XML_SPACE
+#undef XML_MAX_DEPTH
 #undef html_log_err
 
 #endif

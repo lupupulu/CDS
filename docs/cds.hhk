@@ -8,7 +8,7 @@
 <param name="Local" value="html/input/add_history.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
-<param name="Name" value="confc.h - INI / TOML / YAML / JSON">
+<param name="Name" value="confc.h - INI / TOML / YAML / JSON / XML">
 <param name="Local" value="html/confc.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
@@ -78,6 +78,10 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_from_qjson">
 <param name="Local" value="html/confc/confc_from_qjson.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_from_xml">
+<param name="Local" value="html/confc/confc_from_xml.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_integer_t">
@@ -564,7 +568,7 @@
 <param name="Local" value="html/confc/json_write_to_memory.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
-<param name="Name" value="markuplang.h - HTML parser">
+<param name="Name" value="markuplang.h - HTML / XML parser">
 <param name="Local" value="html/markuplang.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
@@ -802,6 +806,62 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="Utilities">
 <param name="Local" value="html/confc/group-util.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_attribute_t">
+<param name="Local" value="html/markuplang/xml_attribute_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_cache_t">
+<param name="Local" value="html/markuplang/xml_cache_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_cache_trim">
+<param name="Local" value="html/markuplang/xml_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_element_t">
+<param name="Local" value="html/markuplang/xml_element_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_find">
+<param name="Local" value="html/markuplang/xml_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_find_with_cache">
+<param name="Local" value="html/markuplang/xml_find_with_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_free_cache">
+<param name="Local" value="html/markuplang/xml_free_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_init_cache">
+<param name="Local" value="html/markuplang/xml_init_cache.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_load">
+<param name="Local" value="html/markuplang/xml_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_load_from">
+<param name="Local" value="html/markuplang/xml_load_from.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_string_t">
+<param name="Local" value="html/markuplang/xml_string_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_t">
+<param name="Local" value="html/markuplang/xml_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_type_t">
+<param name="Local" value="html/markuplang/xml_type_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="xml_unload">
+<param name="Local" value="html/markuplang/xml_unload.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="YAML">

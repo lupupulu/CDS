@@ -326,8 +326,9 @@ confc_type_t *confc_find(confc_type_t *root,const char *key);
 
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name);
 int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value);
-/* 按后缀加载（不区分大小写）：.toml、.yaml、.yml、.json，其余按 INI 读取。
-   读取失败时 root 为 NULL，结果用 confc_unload 释放。 */
+/* 按最后一个后缀加载（不区分大小写）：.toml、.yaml、.yml、.json；
+   在 confc.h 前包含 markuplang.h 时 .xml 按 XML 解析并转换，其余按 INI 读取。
+   读取或解析失败时 root 为 NULL，结果用 confc_unload 释放。 */
 confc_t confc_load(const char *filename);
 void confc_unload(confc_t *doc);
 
@@ -338,6 +339,12 @@ confc_t confc_from_ini(const ini_t *file);
 #ifdef QJSON_H
 /* 深拷贝为有序表，重复键取最后一个；键含 NUL 或分配失败时返回空树。 */
 confc_t confc_from_qjson(const qjson_t *file);
+#endif
+#ifdef MARKUPLANG_H
+/* 把 XML 根元素转换为根表下的一个键；属性作为键，重复子元素合并为数组，
+   元素只有文本（无属性和子元素）时直接转为字符串，混合内容里的文本放在 "#text"。
+   深拷贝为独立的有序树，失败时 root 为 NULL。 */
+confc_t confc_from_xml(const xml_t *file);
 #endif
 
 /* 把共用的树写成 TOML / YAML / JSON。目标格式表达不了的节点直接跳过并记一条日志：
@@ -604,6 +611,19 @@ confc_t confc_load(const char *filename){
         if(strcmp(suffix,".json")==0){
             return json_load(filename);
         }
+#ifdef MARKUPLANG_H
+        if(strcmp(suffix,".xml")==0){
+            char *mem=confc_read_file(filename,"confc_load");
+            if(mem==NULL){
+                return doc;
+            }
+            xml_t xml=xml_load(mem);
+            doc=confc_from_xml(&xml);
+            xml_unload(&xml);
+            free(mem);
+            return doc;
+        }
+#endif
     }
 
     /* ini_load 的空文档和读取失败都返回零值，这里单独检查读取结果。 */
@@ -1034,6 +1054,223 @@ confc_t confc_from_qjson(const qjson_t *file){
     if(file!=NULL&&file->root!=NULL){
         doc.root=confc_copy_qjson(file->root);
     }
+    return doc;
+}
+#endif
+
+#ifdef MARKUPLANG_H
+static int confc_xml_string_blank(const xml_string_t *s){
+    for(size_t i=0;i<s->size;i++){
+        char c=s->str[i];
+        if(c!=' '&&c!='\t'&&c!='\r'&&c!='\n'){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int confc_xml_text_blank(const xml_element_t *elem){
+    for(size_t i=0;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item!=NULL&&*item==XML_STRING&&
+            !confc_xml_string_blank((const xml_string_t *)item)){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static confc_type_t *confc_xml_join_text(const xml_element_t *elem){
+    size_t total=0;
+    for(size_t i=0;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_STRING){
+            continue;
+        }
+        size_t size=((const xml_string_t *)item)->size;
+        if(size>(size_t)-1-total){
+            confc_log_err("confc_xml_join_text: size overflow\n");
+            return NULL;
+        }
+        total+=size;
+    }
+    confc_type_t *v=confc_new_node(sizeof(confc_string_t),CONFC_STRING);
+    if(v==NULL){
+        return NULL;
+    }
+    confc_string_t *out=(confc_string_t *)v;
+    CONFC_MALLOC(out->str,total+1,free(v); return NULL);
+    size_t used=0;
+    for(size_t i=0;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_STRING){
+            continue;
+        }
+        const xml_string_t *s=(const xml_string_t *)item;
+        memcpy(out->str+used,s->str,s->size);
+        used+=s->size;
+    }
+    out->str[used]='\0';
+    out->size=used;
+    return v;
+}
+
+static int confc_xml_has_element(const xml_element_t *elem){
+    for(size_t i=0;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item!=NULL&&*item==XML_ELEMENT){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int confc_xml_same_tag(const xml_element_t *a,const xml_element_t *b){
+    return a->tag_size==b->tag_size&&memcmp(a->tag,b->tag,a->tag_size)==0;
+}
+
+static int confc_xml_child_seen(const xml_element_t *elem,size_t index){
+    const xml_element_t *target=(const xml_element_t *)elem->items[index];
+    for(size_t i=0;i<index;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_ELEMENT){
+            continue;
+        }
+        if(confc_xml_same_tag((const xml_element_t *)item,target)){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static size_t confc_xml_child_count(const xml_element_t *elem,size_t start,
+    const xml_element_t *target){
+    size_t count=0;
+    for(size_t i=start;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_ELEMENT){
+            continue;
+        }
+        if(confc_xml_same_tag((const xml_element_t *)item,target)){
+            count++;
+        }
+    }
+    return count;
+}
+
+static confc_type_t *confc_copy_xml_element(const xml_element_t *elem);
+
+static confc_type_t *confc_xml_child_array(const xml_element_t *elem,size_t start,
+    const xml_element_t *target){
+    confc_type_t *v=confc_new_node(sizeof(confc_array_t),CONFC_ARRAY);
+    if(v==NULL){
+        return NULL;
+    }
+    for(size_t i=start;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_ELEMENT){
+            continue;
+        }
+        const xml_element_t *child=(const xml_element_t *)item;
+        if(!confc_xml_same_tag(child,target)){
+            continue;
+        }
+        confc_type_t *value=confc_copy_xml_element(child);
+        if(value==NULL){
+            confc_free_value(v);
+            return NULL;
+        }
+        if(confc_array_append((confc_array_t *)v,value)!=0){
+            confc_free_value(value);
+            confc_free_value(v);
+            return NULL;
+        }
+    }
+    return v;
+}
+
+static confc_type_t *confc_copy_xml_element(const xml_element_t *elem){
+    if(elem->attr_size==0&&!confc_xml_has_element(elem)){
+        return confc_xml_join_text(elem);
+    }
+
+    confc_type_t *v=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+    if(v==NULL){
+        return NULL;
+    }
+
+    for(size_t i=0;i<elem->attr_size;i++){
+        const xml_attribute_t *attr=&elem->attrs[i];
+        const xml_string_t *value=(const xml_string_t *)attr->value;
+        confc_type_t *item=confc_new_node(sizeof(confc_string_t),CONFC_STRING);
+        if(item==NULL){
+            confc_free_value(v);
+            return NULL;
+        }
+        confc_string_t *s=(confc_string_t *)item;
+        CONFC_MALLOC(s->str,value->size+1,confc_free_value(item); confc_free_value(v); return NULL);
+        memcpy(s->str,value->str,value->size);
+        s->str[value->size]='\0';
+        s->size=value->size;
+        if(confc_add_pair((confc_table_t *)v,attr->key,item)!=0){
+            confc_free_value(v);
+            return NULL;
+        }
+    }
+
+    for(size_t i=0;i<elem->size;i++){
+        xml_type_t *item=elem->items[i];
+        if(item==NULL||*item!=XML_ELEMENT||confc_xml_child_seen(elem,i)){
+            continue;
+        }
+        const xml_element_t *child=(const xml_element_t *)item;
+        size_t count=confc_xml_child_count(elem,i,child);
+        confc_type_t *value=count==1?confc_copy_xml_element(child)
+            :confc_xml_child_array(elem,i,child);
+        if(value==NULL){
+            confc_free_value(v);
+            return NULL;
+        }
+        if(confc_add_pair((confc_table_t *)v,child->tag,value)!=0){
+            confc_free_value(v);
+            return NULL;
+        }
+    }
+
+    if(!confc_xml_text_blank(elem)){
+        confc_type_t *text=confc_xml_join_text(elem);
+        if(text==NULL){
+            confc_free_value(v);
+            return NULL;
+        }
+        if(confc_add_pair((confc_table_t *)v,"#text",text)!=0){
+            confc_free_value(v);
+            return NULL;
+        }
+    }
+    return v;
+}
+
+confc_t confc_from_xml(const xml_t *file){
+    confc_t doc={NULL};
+    if(file==NULL||file->root==NULL||*file->root!=XML_ELEMENT){
+        return doc;
+    }
+    const xml_element_t *root_elem=(const xml_element_t *)file->root;
+    confc_type_t *root=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+    if(root==NULL){
+        return doc;
+    }
+    confc_type_t *value=confc_copy_xml_element(root_elem);
+    if(value==NULL){
+        confc_free_value(root);
+        return doc;
+    }
+    if(confc_add_pair((confc_table_t *)root,root_elem->tag,value)!=0){
+        confc_free_value(root);
+        return doc;
+    }
+    doc.root=root;
     return doc;
 }
 #endif

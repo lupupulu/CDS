@@ -9,8 +9,8 @@
 ## 功能
 
 1. darray.h：动态数组
-2. confc.h：提供对ini、toml、yaml、json的解析和一些用于寻找配置文件的函数
-   - `confc_load(const char *filename)` 按最后一个后缀加载，忽略大小写。`.json`、`.toml`、`.yaml` 和 `.yml` 调用对应解析器，其他后缀和无后缀文件按 INI 读取，值保留为字符串。已识别的格式解析失败时不会重试 INI。返回 `confc_t`，读取失败时 `root` 为 NULL，空 INI 返回空表。用 `confc_unload(&doc)` 释放。
+2. confc.h：提供对ini、toml、yaml、json的解析、XML转换和一些用于寻找配置文件的函数
+   - `confc_load(const char *filename)` 按最后一个后缀加载，忽略大小写。`.json`、`.toml`、`.yaml`、`.yml` 调用对应解析器；在 `confc.h` 前包含 `markuplang.h` 时，`.xml` 按 XML 解析并转换为共用树；其他后缀和无后缀文件按 INI 读取，值保留为字符串。已识别的格式解析失败时不会重试 INI。返回 `confc_t`，读取或解析失败时 `root` 为 `NULL`，空 INI 返回空表。用 `confc_unload(&doc)` 释放。
    - `confc_find_path` 和 `confc_ex_find_path` 在 Windows 上仅用 `;` 分隔目录列表，盘符中的冒号保留。同一路径内可混用 `\` 和 `/`，例如 `confc_find_path("C:\\cfg;D:/app\\cfg","app.toml")`。目标含路径分隔符或带盘符时直接检查目标。其他平台用 `:` 分隔目录，绝对路径直接检查。返回路径由调用者 free。
    - json严格遵循RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法UTF-8都不接受；语法错误时整棵树作废，`json_load` / `json_load_from_memory` 返回`root`为`NULL`的空树（打开`CONFC_DEBUG_OUTPUT`可以看到出错位置）
    - toml / yaml / json共用一套树：`confc_type_t` / `confc_pair_t` / `confc_array_t` / `confc_table_t` / `confc_t`，查找用`confc_find(root,"a.b[0]")`（JS风格路径：对象键用`.`分段，数组用`[下标]`，负数从末尾倒数；数组也兼容旧版`.0`这种非负下标写法，不支持`*` / `?`通配符），存取用`confc_take_*` / `confc_is_null` / `confc_lookup_table` / `confc_add_pair`（返回0成功、1失败，value失败时也会被释放）；`toml_type_t` / `yaml_type_t` / `json_type_t`等旧**类型**名字是它们的别名，`TOML_STRING` / `YAML_MAPPING` / `JSON_OBJECT`等标签是宏；函数别名已去掉，查找 / 存取 / 加键 / 卸载一律用`confc_*`；`toml_t` / `yaml_t` / `json_t` 都是`confc_t`的别名（`{confc_type_t *root;}`），根一律放在`root`里，卸载统一用`confc_unload`
@@ -32,7 +32,7 @@
    - `rbtree_find` 和 `rbtree_at` 返回节点里那份键值对的地址（归树所有，不要free）；`rbtree_size` 是节点总数，`rbtree_at(t,i)` 按比较函数的顺序取第i个（从0起）
    - 已知限制：键值负载按`size_t`对齐（64位下是8字节），对齐要求更高的类型不要直接当键值；没有迭代器，按名次取用`rbtree_at`
 
-5. markuplang.h：HTML 文档和片段解析
+5. markuplang.h：HTML 文档和片段解析、XML 原地解析
 
 6. qjson.h：在可写缓冲区中原地解析 JSON
 
@@ -68,6 +68,31 @@ int main(void){
 - `html_t.elements` 按源文件顺序保存根节点。`HTML_ELEMENTS` 节点用 `tag` 保存标签名、用 `attr` 和 `size` 保存属性、用 `content` 和 `content_size` 保存子节点。`HTML_STRING` 节点用 `text` 保存文本，保留空白。标签名和属性名中的 ASCII 大写字母会转成小写。重复属性保留首项，省略值时属性的 `content` 为 `NULL`，显式空值为 `""`。
 - 支持单双引号和无引号属性值、空元素及 `/>`、注释和 DOCTYPE。注释和 DOCTYPE 在解析时跳过。`script`、`style` 等元素的正文保留原文，`title`、`textarea` 的正文仍解码字符引用。文本和属性支持带分号的十进制、十六进制字符引用，以及 `amp`、`lt`、`gt`、`quot`、`apos`、`nbsp`、`copy`、`reg`、`trade`、`ndash`、`mdash`、`hellip`。其余引用原样保留。
 - 解析按标签嵌套构建树，最多嵌套 256 层。支持段落、列表项和定义列表项（`p`、`li`、`dt`、`dd`）的常见隐式闭合。带引号的属性值后允许紧接下一个属性，空元素的多余结束标签会被忽略。`<button/>` 按按钮开始标签处理，按钮文字保留到 `</button>`。其余元素仍按显式嵌套解析，尚未实现完整浏览器纠错规则和 SVG/MathML 命名空间。文件按字节读取，支持 UTF-8 BOM，且不做编码转换。
+
+## XML 解析
+
+XML 接口和 qjson 一样在原地解析，字符串不复制：
+
+~~~c
+#define MARKUPLANG_IMPLEMENTATION
+#include "markuplang.h"
+#include <string.h>
+
+int main(void){
+    char file[]="<root><item id=\"1\">a &amp; b</item></root>";
+    xml_t doc=xml_load(file);
+    xml_type_t *v=xml_find(doc.root,"root.item.@id");
+    int ok=v&&*v==XML_STRING&&strcmp(((xml_string_t *)v)->str,"1")==0;
+    xml_unload(&doc);
+    return ok?0:1;
+}
+~~~
+
+- `xml_load(char *file)` 接受以 NUL 结尾的可写 XML 文本（`xml_load_from` 是它的等价别名）。解析失败时 `root` 为 `NULL`，输入仍可能被修改。标签、属性名、属性值和文本都直接指向原缓冲区，字符引用原地解码；节点、属性和子节点数组单独分配。卸载前须保持缓冲区有效且不修改，`xml_unload` 不释放缓冲区。
+- 元素节点的 `items` 按源顺序保存子元素和文本节点，`attrs` 按源顺序保存属性；标签和属性名区分大小写，不做小写转换。文本节点包含源文件里的空白。支持 XML 声明、注释、DOCTYPE、处理指令、CDATA、单双引号属性、`&amp;` / `&lt;` / `&gt;` / `&quot;` / `&apos;` 和十进制 / 十六进制字符引用；未知引用原样保留，非法数字引用替换为 U+FFFD。最多嵌套 256 层。
+- `xml_find(root,path)` 的路径用 `.` 分段：段是子元素标签名（重复标签用 `[下标]` 选，负数从末尾倒数；不带下标取最后一个），`@属性名` 取属性值（没有同名子元素时也可直接写属性名），`#text` 取文本节点。路径开头可以省略根元素自己的标签名。找不到返回 `NULL`。
+- 在 `markuplang.h` 前包含 `rbtree.h` 可用 `xml_cache_t`，接口与 `qjson_cache_t` 相同：`xml_init_cache` / `xml_find_with_cache` / `xml_free_cache` / `xml_cache_trim`。
+- 在 `confc.h` 前包含 `markuplang.h` 可用 `confc_from_xml(&doc)` 深拷贝为独立的 `confc_t`：根元素作为根表里的一个键，属性作为键，重复子元素合并为数组；元素只有文本（无属性和子元素）时直接转为字符串，混合内容里的非空白文本放在 `"#text"`。空元素转为空字符串。用 `confc_unload` 释放副本。`confc_load` 也据此把 `.xml` 文件按扩展名加载为 `confc_t`。
 
 ## 安装及使用
 
@@ -148,11 +173,11 @@ Windows 上默认目标和 `libs` 等价于 `windows`，直接调用本机 GCC �
 #define RBTREE_IMPLEMENTATION
 #include "rbtree.h"
 
-#define CONFC_IMPLEMENTATION
-#include "confc.h"
-
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
+
+#define CONFC_IMPLEMENTATION
+#include "confc.h"
 
 #ifndef _WIN32
 #define INPUT_IMPLEMENTATION
@@ -168,6 +193,8 @@ Windows 上默认目标和 `libs` 等价于 `windows`，直接调用本机 GCC �
 #include "darray.h"
 ```
 如果需要同时用到多个功能，务必先定义以上部分，除非你知道你在做什么
+
+要用 `confc_from_xml` 或让 `confc_load` 识别 `.xml`，必须让 `markuplang.h` 在 `confc.h` 之前被包含（`cds.c` 已按这个顺序写）；反过来包含时 `.xml` 会和其他未识别后缀一样按 INI 读取。
 
 ### 文档
 
