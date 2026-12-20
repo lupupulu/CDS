@@ -46,6 +46,7 @@ html/confc/confc_is_null.html
 html/confc/confc_find.html
 html/confc/confc_lookup_table.html
 html/confc/confc_add_pair.html
+html/confc/confc_load.html
 html/confc/confc_unload.html
 html/confc/confc_from_ini.html
 html/confc/confc_from_qjson.html

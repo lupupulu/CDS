@@ -311,13 +311,15 @@ typedef struct {
 int confc_is_null(confc_type_t *tp);
 
 /**
- * @brief 按完整键名查找，key 形如 "a.b"、"items.0.name"。
+ * @brief 按路径查找，key 形如 "a.b"、"items[0].name"、"items[-1]"。
  *
- * 当前节点是表时按名字取键；是数组时这一级必须是十进制下标。
- * 键名本身带 '.' 时这个函数表达不了，请用 confc_lookup_table。
+ * 表按名字取键，数组用 [下标] 取元素：下标从 0 开始，负数从末尾倒数。
+ * 为兼容旧写法，数组也接受 .0、.1 这样的非负十进制下标。
+ * 不支持 * / ? 这类通配符。键名本身带 '.' 或 '[' 时这个函数表达不了，
+ * 请用 confc_lookup_table。
  *
  * @param[in] root 文档根节点，即 toml_t / yaml_t / json_t 的 root
- * @param[in] key  完整键名，'.' 分隔
+ * @param[in] key  完整路径，'.' 分隔键，'[下标]' 取数组元素
  * @return 对应的值；找不到返回 NULL
  */
 confc_type_t *confc_find(confc_type_t *root,const char *key);
@@ -616,30 +618,76 @@ confc_t confc_load(const char *filename){
     return doc;
 }
 
-/* toml / yaml / json 的数组下标查找是同一段：seg[0..len) 必须是十进制下标，
-   越界或含非数字字符返回 NULL。元素用 memcpy 读，不按具体类型别名访问 */
-static void *confc_index_at(void *items,size_t size,const char *seg,size_t len){
-    if(items==NULL){
+/* 解析 p 处的下标（p 指向 '[' 之后），成功时把最终下标写进 *idx 并返回 ']' 之后的位置。
+   只接受十进制数字，可以带一个前导 '-' 表示从末尾倒数；空、越界或溢出都返回 NULL */
+static const char *confc_parse_index(const char *p,size_t size,size_t *idx){
+    int neg=0;
+    if(*p=='-'){
+        neg=1;
+        p++;
+    }
+    if(*p<'0'||*p>'9'){
         return NULL;
     }
-    size_t idx=0;
-    for(size_t k=0;k<len;k++){
-        char c=seg[k];
-        if(c<'0'||c>'9'){
+    size_t mag=0;
+    while(*p>='0'&&*p<='9'){
+        size_t d=(size_t)(*p-'0');
+        if(mag>(~(size_t)0-d)/10){
             return NULL;
         }
-        size_t d=(size_t)(c-'0');
-        if(idx>(~(size_t)0-d)/10){
-            return NULL;
-        }
-        idx=idx*10+d;
+        mag=mag*10+d;
+        p++;
     }
-    if(idx>=size){
+    if(*p!=']'){
+        return NULL;
+    }
+    p++;
+    if(neg&&mag!=0){
+        if(mag>size){
+            return NULL;
+        }
+        *idx=size-mag;
+    }else{
+        if(mag>=size){
+            return NULL;
+        }
+        *idx=mag;
+    }
+    return p;
+}
+
+/* toml / yaml / json 的数组元素查找：元素用 memcpy 读，不按具体类型别名访问 */
+static void *confc_index_at(void *items,size_t size,size_t idx){
+    if(items==NULL||idx>=size){
         return NULL;
     }
     void *item;
     memcpy(&item,(char *)items+idx*sizeof(void *),sizeof(item));
     return item;
+}
+
+/* 旧版写法：点分路径里的数组段本身是十进制下标，不接受负号和其它字符 */
+static int confc_parse_legacy_index(const char *p,size_t len,size_t size,size_t *idx){
+    if(len==0){
+        return 1;
+    }
+    size_t value=0;
+    for(size_t k=0;k<len;k++){
+        char c=p[k];
+        if(c<'0'||c>'9'){
+            return 1;
+        }
+        size_t d=(size_t)(c-'0');
+        if(value>(~(size_t)0-d)/10){
+            return 1;
+        }
+        value=value*10+d;
+    }
+    if(value>=size){
+        return 1;
+    }
+    *idx=value;
+    return 0;
 }
 
 /* 把码点按 UTF-8 写进 out（至少 4 字节），返回字节数（1~4） */
@@ -778,28 +826,57 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
     confc_type_t *cur=root;
     const char *p=key;
     for(;;){
-        const char *dot=strchr(p,'.');
-        size_t len=dot?(size_t)(dot-p):strlen(p);
-        if(len==0){
-            return NULL;   /* 空段：开头/结尾/连续的 '.' */
-        }
-
-        if(*cur==CONFC_TABLE){
-            cur=confc_table_get((confc_table_t *)cur,p,len);
-        }else if(*cur==CONFC_ARRAY||*cur==CONFC_ARRAY_OF_TABLES){
+        if(*p=='['){
+            if(*cur!=CONFC_ARRAY&&*cur!=CONFC_ARRAY_OF_TABLES){
+                return NULL;
+            }
             confc_array_t *arr=(confc_array_t *)cur;
-            cur=(confc_type_t *)confc_index_at(arr->items,arr->size,p,len);
+            size_t idx;
+            p=confc_parse_index(p+1,arr->size,&idx);
+            if(p==NULL){
+                return NULL;
+            }
+            cur=(confc_type_t *)confc_index_at(arr->items,arr->size,idx);
         }else{
-            return NULL;   /* 标量值下面没有子键 */
+            const char *end=p;
+            while(*end!='\0'&&*end!='.'&&*end!='['){
+                end++;
+            }
+            if(end==p){
+                return NULL;
+            }
+            if(*cur==CONFC_TABLE){
+                cur=confc_table_get((confc_table_t *)cur,p,(size_t)(end-p));
+            }else if(*cur==CONFC_ARRAY||*cur==CONFC_ARRAY_OF_TABLES){
+                confc_array_t *arr=(confc_array_t *)cur;
+                size_t idx;
+                if(confc_parse_legacy_index(p,(size_t)(end-p),arr->size,&idx)!=0){
+                    return NULL;
+                }
+                cur=(confc_type_t *)confc_index_at(arr->items,arr->size,idx);
+            }else{
+                return NULL;
+            }
+            p=end;
         }
         if(cur==NULL){
             return NULL;
         }
 
-        if(dot==NULL){
+        if(*p=='\0'){
             return cur;
         }
-        p=dot+1;
+        if(*p=='['){
+            continue;
+        }
+        if(*p=='.'){
+            p++;
+            if(*p=='\0'||*p=='.'||*p=='['){
+                return NULL;   /* 空段：末尾的点或连续的 '.'、'.' 后直接跟 '[' */
+            }
+            continue;
+        }
+        return NULL;   /* 下标后面只能接 '.'、'[' 或结束 */
     }
 }
 

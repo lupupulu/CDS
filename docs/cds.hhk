@@ -88,6 +88,10 @@
 <param name="Local" value="html/confc/confc_is_null.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_load">
+<param name="Local" value="html/confc/confc_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_lookup_table">
 <param name="Local" value="html/confc/confc_lookup_table.html">
 </OBJECT>

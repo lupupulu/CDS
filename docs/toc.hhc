@@ -150,6 +150,10 @@
 <param name="Local" value="html/confc/confc_add_pair.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_load">
+<param name="Local" value="html/confc/confc_load.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_unload">
 <param name="Local" value="html/confc/confc_unload.html">
 </OBJECT>

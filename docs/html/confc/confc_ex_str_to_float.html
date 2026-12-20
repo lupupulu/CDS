@@ -6,7 +6,7 @@
 </head><body>
 <div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_ex_str_to_float</div>
 <h1>confc_ex_str_to_float</h1>
-<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:158</code></p>
+<p class="meta"><span class="kind">函数</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:160</code></p>
 <p>把字符串转成 double。</p>
 <pre class="language-c"><code>double confc_ex_str_to_float(const char *str, size_t *n, int *error, int strict);</code></pre>
 <h2>说明</h2><p>strict=0 按 C 规则：strtod 的写法（含 inf/nan、十六进制浮点），末尾可以跟 f/F/l/L。strict=1 按 TOML 规则：允许 inf/nan，数字之间允许下划线，没有后缀、没有十六进制浮点。</p>
