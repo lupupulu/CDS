@@ -6,8 +6,8 @@
 </head><body>
 <div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../qjson.html">qjson.h</a> / qjson_find</div>
 <h1>qjson_find</h1>
-<p class="meta"><span class="kind">函数</span> · <a href="../qjson.html">qjson.h</a> · 定义于 <code>qjson.h:62</code></p>
-<p>按点分路径查找，数组下标从 0 开始；对象重复键取最后一个；找不到返回 NULL。</p>
+<p class="meta"><span class="kind">函数</span> · <a href="../qjson.html">qjson.h</a> · 定义于 <code>qjson.h:63</code></p>
+<p>按 JS 风格路径查找，对象键用 "." 分段，数组元素用 "[下标]" 取（支持负数从末尾倒数），不支持通配符；对象重复键取最后一个，找不到返回 NULL。</p>
 <pre class="language-c"><code>qjson_type_t *qjson_find(qjson_type_t *root, const char *key);</code></pre>
 <div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../qjson.html">qjson.h</a></div>
 </body></html>
