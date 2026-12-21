@@ -6154,8 +6154,12 @@ int da_init(void *array){
 int da_add(size_t tp_size,void *array,const void *buf){
     da_generic_t header;
     da_load_header(array,&header);
-    if(header.size+1>=header.real){
-        size_t real=header.real*3/2+1;
+    if(header.size>=header.real){
+        size_t real=header.real+header.real/2+1;
+        if(!tp_size||real<=header.real||real>~(size_t)0/tp_size){
+            confc_log_err("da_add: capacity overflow\n");
+            return 127;
+        }
         void *p;
         CONFC_REALLOC(p,header.arr,real*tp_size,return 127);
         header.arr=p;
@@ -6173,7 +6177,7 @@ int da_add_range(size_t tp_size,void *array,const void *buf,size_t n){
     if(n==0){
         return 0;
     }
-    if(n>~(size_t)0-header.size){
+    if(!tp_size||n>~(size_t)0-header.size||header.size+n>~(size_t)0/tp_size){
         confc_log_err("da_add_range: size overflow\n");
         return 127;
     }

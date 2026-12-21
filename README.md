@@ -43,6 +43,17 @@
 
 6. qjson.h：在可写缓冲区中原地解析 JSON
 
+7. arena.h：按生命周期分块分配的内存池
+
+## 分块内存池与动态数组
+
+单头文件用法是在一个翻译单元中先定义 `ARENA_IMPLEMENTATION` 再包含 `arena.h`。链接 libcds 时只需包含头文件。
+
+- `arena_init(&pool,block_size)` 初始化 `arena_t`，成功返回 0，块大小为 0 时默认 16 KiB。首次分配时才申请内存。
+- `arena_alloc(&pool,bytes)`、`arena_calloc(&pool,count,bytes)`、`arena_strdup(&pool,text)` 分别分配、分配并清零、复制字符串。大小为零、溢出或分配失败返回 NULL。普通分配支持基础类型对齐，不支持扩展对齐。
+- 分配地址不会随扩容移动。不要单独 free。先释放对象持有的外部资源，再调用 `arena_reset(&pool)` 保留块复用或 `arena_clear(&pool)` 释放全部块。两者都会使旧地址失效，之后可继续分配。同一池的并发访问由调用方同步。
+- `da_reserve(sizeof(*a.arr),&a,n)` 保证至少 n 个元素的容量，不改变 size。`da_shrink_to_fit(sizeof(*a.arr),&a)` 收缩到 size，空数组释放存储。`da_reset(&a)` 与 `da_fake_clear(&a)` 等价，保留容量并置空。成功返回 0，分配失败或容量溢出返回 127 并保留原数组。容量变化可能移动底层数组，追加元素时可以用满最后一个位置。
+
 ## qjson 原地解析
 
 单头文件用法如下。链接 libcds 时省略实现宏。
@@ -112,7 +123,7 @@ git clone https://github.com/lupupulu/CDS.git
 
 CDS可以选择编译成静态库、共享库或直接使用
 
-但无论如何，都必须将头文件（即 darray.h、confc.h、input.h、rbtree.h、markuplang.h、qjson.h）放到一个可以被识别的文件夹
+但无论如何，都必须将头文件（即 arena.h、darray.h、confc.h、input.h、rbtree.h、markuplang.h、qjson.h）放到一个可以被识别的文件夹
 
 *建议直接复制CDS文件夹到项目源码目录下，而如果需要全局的支持的话，对于linux，建议在/usr/local/include内创建CDS文件夹并复制头文件到其中，或者也可以复制到/usr/include，当然不建议用户那么做*
 
@@ -226,7 +237,7 @@ make chm    # 必要时生成 HTML，然后编译 CHM
 
 开发平台是Arch Linux，macOS上也测试过，优先保证以上平台
 
-已在 Windows 10 x64 虚拟机中使用 MinGW-w64 GCC 16.2 和 mingw32-make 4.4.1 构建库及文档，并分别运行了原生和 Linux 交叉编译的静态、动态链接测试程序。`cds.c` 保留 darray、rbtree、qjson、confc 和 markuplang。Windows 下的限制如下。
+已在 Windows 10 x64 虚拟机中使用 MinGW-w64 GCC 16.2 和 mingw32-make 4.4.1 构建库及文档，并分别运行了原生和 Linux 交叉编译的静态、动态链接测试程序。`cds.c` 保留 arena、darray、rbtree、qjson、confc 和 markuplang。Windows 下的限制如下。
 
 - `input.h` 依赖 POSIX 终端接口（termios、poll），`_WIN32` 构建不编入整个 input 模块。
 - `ini_write_fd` 在 Windows 和 BeOS 上默认不声明也不编译（`CONFC_POSIX_IO` 为 0）。可用 `ini_write` 写入 FILE 流。

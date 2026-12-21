@@ -1,3 +1,6 @@
+#define ARENA_IMPLEMENTATION
+#include "arena.h"
+
 #define DARRAY_IMPLEMENTATION
 #include "darray.h"
 

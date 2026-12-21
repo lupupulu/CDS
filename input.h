@@ -1020,8 +1020,12 @@ static void da_store_header(void *array,const da_generic_t *header){
 static inline int da_add(size_t tp_size,void *array,const void *buf){
     da_generic_t header;
     da_load_header(array,&header);
-    if(header.size+1>=header.real){
-        size_t real=header.real*3/2+1;
+    if(header.size>=header.real){
+        size_t real=header.real+header.real/2+1;
+        if(!tp_size||real<=header.real||real>~(size_t)0/tp_size){
+            input_log_err("da_add: capacity overflow\n");
+            return 127;
+        }
         void *p=realloc(header.arr,real*tp_size);
         if(!p){
             input_log_err("da_add: realloc %zu bytes failed: %s\n",real*tp_size,strerror(errno));
@@ -1046,7 +1050,7 @@ static inline int da_add_loc_range(size_t tp_size,void *array,const void *buf,si
     if(n==0){
         return 0;
     }
-    if(n>~(size_t)0-header.size){
+    if(!tp_size||n>~(size_t)0-header.size||header.size+n>~(size_t)0/tp_size){
         input_log_err("da_add_loc_range: size overflow\n");
         return 127;
     }
@@ -1069,6 +1073,10 @@ static inline int da_add_loc_range(size_t tp_size,void *array,const void *buf,si
 static inline int da_resize(size_t tp_size,void *array,size_t size){
     da_generic_t header;
     da_load_header(array,&header);
+    if(!tp_size||size>~(size_t)0/tp_size){
+        input_log_err("da_resize: capacity overflow\n");
+        return 127;
+    }
     void *p=realloc(header.arr,size*tp_size);
     if(!p){
         input_log_err("da_resize: realloc %zu bytes failed: %s\n",size*tp_size,strerror(errno));

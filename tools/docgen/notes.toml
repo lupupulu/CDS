@@ -7,7 +7,7 @@ title = 'CDS 参考手册'
 chm_title = 'CDS Reference'
 lead = '一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。'
 tips = [
-    '六个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
+    '七个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
     '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
     '与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。',
 ]
@@ -765,3 +765,40 @@ brief = '释放缓存里的全部条目；缓存结构可以继续用，但重�
 
 [functions.qjson_cache_trim]
 brief = '清掉超过 max_age 没被查过的条目，返回删掉的条数。'
+
+[headers.arena]
+title = 'arena.h'
+chm_label = 'arena.h - memory arena'
+subtitle = '分块内存池'
+lead = '使用 arena_t 集中分配生命周期相同的数据。扩容不会移动旧对象。'
+tips = [
+    '仅在一个 .c 文件中定义 ARENA_IMPLEMENTATION。',
+    '不要单独 free 池内地址。重置或清空前先释放对象持有的外部资源。'
+]
+
+[functions.arena_init]
+brief = '初始化内存池，首次分配才申请内存。块大小为 0 时使用 16 KiB。成功返回 0。'
+
+[functions.arena_alloc]
+brief = '分配指定字节，按基础类型对齐。大小为零或失败时返回 NULL。'
+
+[functions.arena_calloc]
+brief = '分配并清零 count 个元素。大小为零、溢出或失败时返回 NULL。'
+
+[functions.arena_strdup]
+brief = '复制以 NUL 结尾的字符串，失败返回 NULL。'
+
+[functions.arena_reset]
+brief = '使原地址失效，保留全部内存块供后续分配。'
+
+[functions.arena_clear]
+brief = '释放全部内存块，保留块大小设置。'
+
+[functions.da_reserve]
+brief = '保证容量至少为 capacity，不改变元素数。成功返回 0，失败返回 127。'
+
+[functions.da_shrink_to_fit]
+brief = '把容量收缩到元素数，空数组释放存储。成功返回 0，失败返回 127。'
+
+[functions.da_reset]
+brief = '清空数组并保留容量，等价于 da_fake_clear。'

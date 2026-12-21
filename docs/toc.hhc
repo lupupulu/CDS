@@ -608,6 +608,44 @@
 </UL>
 </UL>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena.h - memory arena">
+<param name="Local" value="html/arena.html">
+</OBJECT>
+<UL>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_block_t">
+<param name="Local" value="html/arena/arena_block_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_t">
+<param name="Local" value="html/arena/arena_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_init">
+<param name="Local" value="html/arena/arena_init.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_alloc">
+<param name="Local" value="html/arena/arena_alloc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_calloc">
+<param name="Local" value="html/arena/arena_calloc.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_strdup">
+<param name="Local" value="html/arena/arena_strdup.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_reset">
+<param name="Local" value="html/arena/arena_reset.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="arena_clear">
+<param name="Local" value="html/arena/arena_clear.html">
+</OBJECT>
+</UL>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="darray.h - dynamic array">
 <param name="Local" value="html/darray.html">
 </OBJECT>
@@ -639,6 +677,18 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="da_resize">
 <param name="Local" value="html/darray/da_resize.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_reserve">
+<param name="Local" value="html/darray/da_reserve.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_shrink_to_fit">
+<param name="Local" value="html/darray/da_shrink_to_fit.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="da_reset">
+<param name="Local" value="html/darray/da_reset.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="da_fake_pop">

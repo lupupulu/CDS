@@ -7,7 +7,7 @@ LDFLAGS  ?=
 LDLIBS   ?=
 ARFLAGS  := rcs
 
-HEADERS := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
+HEADERS := arena.h confc.h darray.h input.h rbtree.h markuplang.h qjson.h
 LIB_OBJ := build/obj/cds.o
 WIN_DIR := build/windows
 WIN_OBJ := $(WIN_DIR)/cds.o

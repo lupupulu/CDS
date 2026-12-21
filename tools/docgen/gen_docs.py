@@ -3,7 +3,7 @@
 
 用法：
     gen_docs.py --xml build/docgen/xml --out docs --notes tools/docgen/notes.toml \
-        confc.h darray.h input.h rbtree.h markuplang.h
+        arena.h confc.h darray.h input.h rbtree.h markuplang.h qjson.h
 
 输出：
     <out>/html/index.html              总览
@@ -40,6 +40,11 @@ PAGES = [
             ("yaml", "YAML", ("yaml_", "YAML_")),
             ("json", "JSON", ("json_", "JSON_")),
         ],
+    },
+    {
+        "key": "arena",
+        "file": "arena.h",
+        "groups": [("api", "", ("arena_",))],
     },
     {
         "key": "darray",
@@ -1464,6 +1469,9 @@ def render_group_page(page, group, notes):
 
 QUICKSTART = """\
 /* 只在一个 .c 文件里定义实现 */
+#define ARENA_IMPLEMENTATION
+#include "arena.h"
+
 #define DARRAY_IMPLEMENTATION
 #include "darray.h"
 
