@@ -6,16 +6,20 @@
 </head><body>
 <div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-ini.html">INI</a> / ini_t</div>
 <h1>ini_t</h1>
-<p class="meta"><span class="kind">结构体</span> · <a href="../confc.html">confc.h</a> · <a href="group-ini.html">INI</a> · 定义于 <code>confc.h:197</code></p>
+<p class="meta"><span class="kind">结构体</span> · <a href="../confc.html">confc.h</a> · <a href="group-ini.html">INI</a> · 定义于 <code>confc.h:223</code></p>
 <p>整个 INI 文档。sections 按段名升序保存；根层的段名为空字符串。</p>
 <pre class="language-c"><code>typedef struct ini_t {
     size_t section_size;
     ini_section_t *sections;
+    confc_comment_t comment;  /* 文首和文末整行注释 */
 } ini_t;</code></pre>
 <h2>成员</h2>
 <h3>section_size</h3>
 <p class="member-type"><code>size_t</code></p>
 <h3>sections</h3>
 <p class="member-type"><code>ini_section_t *</code></p>
+<h3>comment</h3>
+<p class="member-type"><code>confc_comment_t</code></p>
+<p>文首和文末整行注释</p>
 <div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../confc.html">confc.h</a> · <a href="group-ini.html">INI</a></div>
 </body></html>

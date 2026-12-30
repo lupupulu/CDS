@@ -14,6 +14,7 @@ html/style.css
 html/confc.html
 html/confc/group-util.html
 html/confc/confc_type_t.html
+html/confc/confc_comment_t.html
 html/confc/confc_pair_t.html
 html/confc/confc_string_t.html
 html/confc/confc_integer_t.html
@@ -38,12 +39,15 @@ html/confc/confc_str_to_float.html
 html/confc/confc_ex_str_to_float.html
 html/confc/confc_str_to_date.html
 html/confc/confc_ex_str_to_date.html
+html/confc/confc_take_comment.html
 html/confc/confc_take_string.html
 html/confc/confc_take_integer.html
 html/confc/confc_take_float.html
 html/confc/confc_take_boolean.html
 html/confc/confc_is_null.html
 html/confc/confc_find.html
+html/confc/confc_find_comment.html
+html/confc/confc_set_comment.html
 html/confc/confc_lookup_table.html
 html/confc/confc_add_pair.html
 html/confc/confc_load.html
@@ -73,6 +77,8 @@ html/confc/ini_del_section.html
 html/confc/ini_del_pair.html
 html/confc/ini_del_pair_from_section.html
 html/confc/ini_find.html
+html/confc/ini_find_comment.html
+html/confc/ini_set_comment.html
 html/confc/ini_lookup.html
 html/confc/ini_lookup_section.html
 html/confc/ini_lookup_from_section.html
@@ -83,6 +89,7 @@ html/confc/ini_cache_trim.html
 html/confc/group-toml.html
 html/confc/toml_type_t.html
 html/confc/toml_pair_t.html
+html/confc/toml_comment_t.html
 html/confc/toml_string_t.html
 html/confc/toml_integer_t.html
 html/confc/toml_float_t.html
@@ -99,6 +106,7 @@ html/confc/toml_init_cache.html
 html/confc/toml_find_with_cache.html
 html/confc/toml_free_cache.html
 html/confc/toml_cache_trim.html
+html/confc/TOML_COMMENT.html
 html/confc/TOML_STRING.html
 html/confc/TOML_INTEGER.html
 html/confc/TOML_FLOAT.html
@@ -110,6 +118,7 @@ html/confc/TOML_ARRAY_OF_TABLES.html
 html/confc/group-yaml.html
 html/confc/yaml_type_t.html
 html/confc/yaml_pair_t.html
+html/confc/yaml_comment_t.html
 html/confc/yaml_string_t.html
 html/confc/yaml_integer_t.html
 html/confc/yaml_float_t.html
@@ -126,6 +135,7 @@ html/confc/yaml_find_with_cache.html
 html/confc/yaml_free_cache.html
 html/confc/yaml_cache_trim.html
 html/confc/YAML_NULL.html
+html/confc/YAML_COMMENT.html
 html/confc/YAML_STRING.html
 html/confc/YAML_INTEGER.html
 html/confc/YAML_FLOAT.html

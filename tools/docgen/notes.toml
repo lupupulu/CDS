@@ -180,10 +180,10 @@ brief = '日期时间节点（只有 TOML 会产生）：time 是 Unix 时间戳
 brief = '数组节点，items 的每个元素都是 confc_type_t *；CONFC_ARRAY_OF_TABLES 复用同一布局，元素类型为 CONFC_TABLE。'
 
 [types.confc_table_t]
-brief = '表节点。pairs 按 key 升序保存，查找用二分；重复键会覆盖旧值。'
+brief = '表节点。pairs 按 key 升序保存，size 包含注释。同名的 CONFC_COMMENT 排在普通值之前，二者可分别替换。'
 
 [types.confc_t]
-brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；空文档或解析失败时 root 为 NULL。toml_t / yaml_t / json_t 都是它的别名。'
+brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；comment.before 保存从首行开始的连续注释，comment.eol 保存文末注释。空文档或解析失败时 root 为 NULL。toml_t / yaml_t / json_t 都是它的别名。'
 
 [types.toml_type_t]
 brief = 'confc_type_t 的别名（TOML 值的类型标签）；TOML_STRING 等标签是 CONFC_* 的宏别名。'
@@ -532,7 +532,7 @@ brief = '按路径查找，key 形如 "a.b"、"items[0].name"、"items[-1]"；ro
 brief = '在 table 里按名字找子表（CONFC_TABLE 或 CONFC_ARRAY_OF_TABLES）；不是表返回 NULL。键名本身带 "." 或 "[" 时 confc_find 表达不了，用它直接取。'
 
 [functions.confc_add_pair]
-brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权总是转给 table（失败时也会释放）；重复键覆盖旧值，value 为 NULL 时补一个 CONFC_NULL 节点。成功返回 0，参数非法或分配失败返回 1。'
+brief = '把键值对按 key 升序插进 table：key 拷贝，value 所有权总是转给 table（失败时也会释放）；同名注释和普通值分别覆盖，value 为 NULL 时补一个 CONFC_NULL 节点。成功返回 0，参数非法或分配失败返回 1。'
 [functions.confc_write_toml]
 brief = '把树写成 TOML。根必须是表，否则记日志并什么都不写。null 表达不了，跳过并记日志；日期时间、inf / nan 都写得出来。子表写成 [path] 表头、数组表写成 [[path]]，本层的标量键先于表头输出。'
 
@@ -546,7 +546,7 @@ brief = '把树写成 YAML。根可以是表、序列或标量。字符串和键
 brief = 'confc_write_yaml 的格式前缀写法，直接转调它，行为完全相同。'
 
 [functions.confc_write_json]
-brief = '把树写成 JSON。根可以是对象、数组或标量。日期时间和 inf / nan 表达不了，跳过并记日志；控制字符按 \u00XX 转义。'
+brief = '把树写成 JSON，忽略注释节点。根可以是对象、数组或标量。日期时间和 inf / nan 表达不了，跳过并记日志；控制字符按 \u00XX 转义。'
 
 [functions.confc_write_json_to_memory]
 brief = '把树写成 JSON 文本，返回 malloc 出来的字符串（调用者 free），内容与 confc_write_json 写到文件的完全一致。doc / root 为空、根类型写不出去或分配失败时返回 NULL。'
@@ -802,3 +802,28 @@ brief = '把容量收缩到元素数，空数组释放存储。成功返回 0，
 
 [functions.da_reset]
 brief = '清空数组并保留容量，等价于 da_fake_clear。'
+
+
+[types.confc_comment_t]
+brief = 'CONFC_COMMENT 节点。before 保存键前整行注释（含换行），eol 保存行尾注释（不含换行）。两者保留注释标记，由文档持有。'
+
+[types.toml_comment_t]
+brief = 'confc_comment_t 的别名。'
+
+[types.yaml_comment_t]
+brief = 'confc_comment_t 的别名。'
+
+[functions.confc_take_comment]
+brief = '返回 CONFC_COMMENT 节点。参数为 NULL 或类型不匹配时返回 NULL。'
+
+[functions.confc_find_comment]
+brief = '按 confc_find 的路径查找同名注释。返回的指针归文档所有，未找到返回 NULL。'
+
+[functions.confc_set_comment]
+brief = '复制注释到指定路径。key 为 NULL 表示文件，comment 为 NULL 清除注释。整行注释需带标记和换行，行尾注释需带标记。成功返回 0，失败返回 1。'
+
+[functions.ini_find_comment]
+brief = '按 ini_find 的完整键名查找注释，未命中键时再按段名查找。没有注释返回 NULL。'
+
+[functions.ini_set_comment]
+brief = '复制注释到 INI 键或段。key 为 NULL 表示文件，comment 为 NULL 清除注释。成功返回 0，失败返回 1。'

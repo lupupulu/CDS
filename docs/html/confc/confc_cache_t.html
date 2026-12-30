@@ -6,7 +6,7 @@
 </head><body>
 <div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../confc.html">confc.h</a> / <a href="group-util.html">通用工具</a> / confc_cache_t</div>
 <h1>confc_cache_t</h1>
-<p class="meta"><span class="kind">结构体</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:447</code></p>
+<p class="meta"><span class="kind">结构体</span> · <a href="../confc.html">confc.h</a> · <a href="group-util.html">通用工具</a> · 定义于 <code>confc.h:480</code></p>
 <p>四种查找缓存的共同结构：一棵红黑树（键是完整键名的拷贝，值是查到的指针和它最后一次被查的逻辑时钟），加上逻辑时钟 clock、条目数上限 capacity 和淘汰期限 max_age。</p>
 <pre class="language-c"><code>typedef struct confc_cache_t {
     rbtree_t tree;

@@ -201,6 +201,7 @@ if(strcmp(up,"U")==0||strcmp(up,"L")==0||
 - 目标：改动的头文件在 `-std=c99 -pedantic-errors -Wall -Wextra` 下没有新增诊断；现有历史警告不要借机大改无关代码。
 - 同一份用例在 `-O0`、`-O2 -flto`、`-O3 -flto` 下结果必须一致。不要依赖未定义行为（越界、未初始化、有符号溢出、严格别名）。
 - 建议再用 `-fsanitize=address,undefined` 跑一遍。
+- 每次修改不要都修改文档，当明确要求修改或合并/提交到main时再修改文档。
 
 ```sh
 # 单头文件编译检查（.t/ 已在 .gitignore 中，可放临时测试）

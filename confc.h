@@ -183,20 +183,47 @@ unsigned long confc_str_to_date(const char *str);
  */
 unsigned long confc_ex_str_to_date(const char *str,long *time_zone,size_t *n,int *error);
 
+typedef enum {
+    CONFC_NULL,
+    CONFC_STRING,
+    CONFC_INTEGER,
+    CONFC_FLOAT,
+    CONFC_BOOLEAN,
+    CONFC_DATETIME,
+    CONFC_ARRAY,
+    CONFC_TABLE,
+    CONFC_ARRAY_OF_TABLES,
+    CONFC_COMMENT
+}confc_type_t;
+
+/* 注释与值共用键名，查找时分开返回。before 保存键前的所有整行注释（含换行），
+   eol 保存行尾注释（不含换行）。两者都保留 # 或 INI 的 ; 标记。
+   文档的 before 只收从首行开始的连续注释，eol 收末尾无后继键的整行注释。
+   字符串归文档所有，手工构造文档、键值对和数组时应零初始化。 */
+typedef struct {
+    confc_type_t tp;
+    char *before;
+    char *eol;
+}confc_comment_t;
+confc_comment_t *confc_take_comment(confc_type_t *tp);
+
 typedef struct {
     char *key;
     char *value;
+    confc_comment_t comment;
 }ini_pair_t;
 
 typedef struct {
     char *name;
     size_t pair_size;
     ini_pair_t *pairs;
+    confc_comment_t comment;
 }ini_section_t;
 
 typedef struct {
     size_t section_size;
     ini_section_t *sections;
+    confc_comment_t comment;   /* 文首和文末整行注释 */
 }ini_t;
 
 ini_t ini_load(const char *filename);
@@ -228,6 +255,11 @@ int ini_del_pair_from_section(ini_section_t *section,const char *key);
  * @return 对应的 value；找不到返回 NULL
  */
 const char *ini_find(ini_t *file,const char *key);
+/* 与 ini_find 共用键名，未命中键时再按段名查注释。 */
+const confc_comment_t *ini_find_comment(ini_t *file,const char *key);
+/* 按同名路径复制注释。key 为 NULL 表示文件，comment 为 NULL 清除注释。
+   整行注释须带标记和换行，行尾注释须带标记。成功返回 0，失败返回 1。 */
+int ini_set_comment(ini_t *file,const char *key,const confc_comment_t *comment);
 const char *ini_lookup(ini_t *file,const char *section,const char *key);
 ini_section_t *ini_lookup_section(ini_t *file,const char *name);
 const char *ini_lookup_from_section(ini_section_t *section,const char *key);
@@ -236,18 +268,6 @@ const char *ini_lookup_from_section(ini_section_t *section,const char *key);
 
 /* 三种格式的节点布局本来就一样（YAML、JSON 逐字段相同，TOML 只多出日期和数组表），
    所以统一成一套类型；各自的 toml_ / yaml_ / json_ 名字保留为别名，旧代码不用改 */
-
-typedef enum {
-    CONFC_NULL,
-    CONFC_STRING,
-    CONFC_INTEGER,
-    CONFC_FLOAT,
-    CONFC_BOOLEAN,
-    CONFC_DATETIME,
-    CONFC_ARRAY,
-    CONFC_TABLE,
-    CONFC_ARRAY_OF_TABLES
-}confc_type_t;
 
 typedef struct {
     char *key;
@@ -292,9 +312,11 @@ typedef struct {
     confc_type_t tp;
     confc_type_t **items;
     size_t size;
+    confc_comment_t *comments;   /* 有注释时与 items 一一对应 */
 }confc_array_t;
 
-/* pairs 按 key 升序保存，查找用二分 */
+/* pairs 按 key 升序保存，size 包含 CONFC_COMMENT 节点。
+   同名注释排在普通值之前，二者可分别用 confc_add_pair 插入或替换。 */
 typedef struct {
     confc_type_t tp;
     confc_pair_t *pairs;
@@ -305,6 +327,7 @@ typedef struct {
    toml_t / yaml_t / json_t 都是它的别名，三种格式的根一律放在 root 里 */
 typedef struct {
     confc_type_t *root;
+    confc_comment_t comment;   /* 文首和文末整行注释 */
 }confc_t;
 
 /* tp 为 NULL 或 CONFC_NULL 时返回 1（缺键和空值都算空） */
@@ -323,6 +346,11 @@ int confc_is_null(confc_type_t *tp);
  * @return 对应的值；找不到返回 NULL
  */
 confc_type_t *confc_find(confc_type_t *root,const char *key);
+/* 和 confc_find 共用路径，注释不占用值的命名空间。没有注释时返回 NULL。 */
+const confc_comment_t *confc_find_comment(confc_type_t *root,const char *key);
+/* 按同名路径复制注释。key 为 NULL 表示文件，comment 为 NULL 清除注释。
+   整行注释须带标记和换行，行尾注释须带标记。成功返回 0，失败返回 1。 */
+int confc_set_comment(confc_t *doc,const char *key,const confc_comment_t *comment);
 
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name);
 int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value);
@@ -350,7 +378,8 @@ confc_t confc_from_xml(const xml_t *file);
 /* 把共用的树写成 TOML / YAML / JSON。目标格式表达不了的节点直接跳过并记一条日志：
    TOML 没有 null，YAML / JSON 没有日期时间，JSON 还写不了 inf / nan。
    TOML 的文档根必须是表，构造表头路径时分配失败会跳过该子表或数组表。
-   fp / doc 为 NULL 或根为空时什么都不写 */
+   TOML / YAML 写回注释，内联容器中的注释可移至容器前，JSON 忽略注释。
+   fp / doc 为 NULL 时不写，空根只写目标格式支持的文件注释。 */
 void confc_write_toml(FILE *fp,confc_t *doc);
 void confc_write_yaml(FILE *fp,confc_t *doc);
 void confc_write_json(FILE *fp,confc_t *doc);
@@ -364,6 +393,7 @@ char *confc_write_json_to_memory(confc_t *doc);
    查找、存取、加键一律用 confc_find / confc_take_* / confc_add_pair */
 typedef confc_type_t toml_type_t;
 typedef confc_pair_t toml_pair_t;
+typedef confc_comment_t toml_comment_t;
 typedef confc_string_t toml_string_t;
 typedef confc_integer_t toml_integer_t;
 typedef confc_float_t toml_float_t;
@@ -372,6 +402,7 @@ typedef confc_datetime_t toml_datetime_t;
 typedef confc_array_t toml_array_t;
 typedef confc_table_t toml_table_t;
 typedef confc_t toml_t;
+#define TOML_COMMENT CONFC_COMMENT
 #define TOML_STRING CONFC_STRING
 #define TOML_INTEGER CONFC_INTEGER
 #define TOML_FLOAT CONFC_FLOAT
@@ -391,6 +422,7 @@ void toml_write(FILE *fp,confc_t *doc);
 /* yaml_ 只保留类型别名；查找、存取、加键、卸载都用 confc_* */
 typedef confc_type_t yaml_type_t;
 typedef confc_pair_t yaml_pair_t;
+typedef confc_comment_t yaml_comment_t;
 typedef confc_string_t yaml_string_t;
 typedef confc_integer_t yaml_integer_t;
 typedef confc_float_t yaml_float_t;
@@ -399,6 +431,7 @@ typedef confc_array_t yaml_sequence_t;
 typedef confc_table_t yaml_mapping_t;
 typedef confc_t yaml_t;
 #define YAML_NULL CONFC_NULL
+#define YAML_COMMENT CONFC_COMMENT
 #define YAML_STRING CONFC_STRING
 #define YAML_INTEGER CONFC_INTEGER
 #define YAML_FLOAT CONFC_FLOAT
@@ -589,7 +622,7 @@ static char *confc_read_file(const char *filename,const char *who){
 }
 
 confc_t confc_load(const char *filename){
-    confc_t doc={NULL};
+    confc_t doc={0};
     if(filename==NULL){
         confc_log_err("confc_load: filename is NULL\n");
         return doc;
@@ -733,20 +766,129 @@ static size_t confc_utf8_encode(unsigned long code,char *out){
 
 /* ---- TOML / YAML / JSON 共用的树 ---- */
 
+confc_comment_t *confc_take_comment(confc_type_t *tp){
+    return tp&&*tp==CONFC_COMMENT?(confc_comment_t *)tp:NULL;
+}
+
+static void confc_clear_comment(confc_comment_t *comment){
+    free(comment->before);
+    free(comment->eol);
+    *comment=(confc_comment_t){0};
+}
+
+static int confc_copy_comment(confc_comment_t *dst,const confc_comment_t *src){
+    *dst=(confc_comment_t){.tp=CONFC_COMMENT};
+    if(src->before){
+        CONFC_MALLOC(dst->before,strlen(src->before)+1,return 1);
+        strcpy(dst->before,src->before);
+    }
+    if(src->eol){
+        CONFC_MALLOC(dst->eol,strlen(src->eol)+1,confc_clear_comment(dst); return 1);
+        strcpy(dst->eol,src->eol);
+    }
+    return 0;
+}
+
+static int confc_valid_lines(const char *text,int ini,int single){
+    while(text&&*text){
+        if(*text!='#'&&(!ini||*text!=';')){
+            return 0;
+        }
+        text+=strcspn(text,"\r\n");
+        if(single){
+            return !*text;
+        }
+        if(*text!='\n'){
+            return 0;
+        }
+        text++;
+    }
+    return 1;
+}
+
+static int confc_replace_comment(confc_comment_t *dst,const confc_comment_t *src,int ini,int file){
+    confc_comment_t copy={.tp=CONFC_COMMENT};
+    if(src){
+        if(!confc_valid_lines(src->before,ini,0)||!confc_valid_lines(src->eol,ini,!file)){
+            confc_log_err("confc_replace_comment: invalid comment\n");
+            return 1;
+        }
+        if(confc_copy_comment(&copy,src)){
+            return 1;
+        }
+    }
+    confc_clear_comment(dst);
+    *dst=copy;
+    return 0;
+}
+
+/* 只在解析器确认是注释后调用，避免把字符串和块标量中的 # 当作注释。 */
+static void confc_save_comment(char **dst,const char *start,int line){
+    size_t n=strcspn(start,"\r\n");
+    size_t old=*dst?strlen(*dst):0;
+    char *text;
+    CONFC_REALLOC(text,*dst,old+n+3,return);
+    if(old&&!line){
+        text[old++]=' ';
+    }
+    memcpy(text+old,start,n);
+    old+=n;
+    if(line){
+        text[old++]='\n';
+    }
+    text[old]='\0';
+    *dst=text;
+}
+
+static void confc_append_lines(char **dst,const char *text){
+    while(text&&*text){
+        confc_save_comment(dst,text,1);
+        text+=strcspn(text,"\n");
+        if(*text){
+            text++;
+        }
+    }
+}
+
+/* 只有从首行开始、没有空行分隔的第一段属于文件。 */
+static size_t confc_read_header(const char *file,char **header,int ini){
+    size_t pos=0;
+    for(;;){
+        size_t start=pos+strspn(file+pos," \t");
+        if(file[start]!='#'&&(!ini||file[start]!=';')){
+            return pos;
+        }
+        confc_save_comment(header,file+start,1);
+        pos=start+strcspn(file+start,"\r\n");
+        if(file[pos]=='\r'){
+            pos++;
+        }
+        if(file[pos]=='\n'){
+            pos++;
+        }
+    }
+}
+
 static void confc_free_value(confc_type_t *value){
     if(value==NULL){
         return;
     }
 
     confc_type_t tp=*value;
-    if(tp==CONFC_STRING){
+    if(tp==CONFC_COMMENT){
+        confc_clear_comment((confc_comment_t *)value);
+    }else if(tp==CONFC_STRING){
         free(((confc_string_t *)value)->str);
     }else if(tp==CONFC_ARRAY||tp==CONFC_ARRAY_OF_TABLES){
         /* 数组表也是 confc_array_t：items 里每个元素都是表 */
         confc_array_t *arr=(confc_array_t *)value;
         for(size_t i=0;i<arr->size;i++){
+            if(arr->comments){
+                confc_clear_comment(&arr->comments[i]);
+            }
             confc_free_value(arr->items[i]);
         }
+        free(arr->comments);
         free(arr->items);
     }else if(tp==CONFC_TABLE){
         confc_table_t *table=(confc_table_t *)value;
@@ -780,30 +922,73 @@ static int confc_array_append(confc_array_t *arr,confc_type_t *value){
     return 0;
 }
 
-/* 在按 key 升序的 pairs 里二分找名字等于 seg[0..len) 的值；
-   pair 的键比 seg 长（seg 只是它的前缀）时算更大。找不到返回 NULL */
-static confc_type_t *confc_table_get(confc_table_t *table,const char *seg,size_t len){
-    if(table==NULL||table->size==0){
-        return NULL;
-    }
-    size_t l=0;
-    size_t r=table->size-1;
-    while(l<=r&&r!=(size_t)-1){
-        size_t mid=l+(r-l)/2;
-        const char *key=table->pairs[mid].key;
-        int res=strncmp(key,seg,len);
-        if(res==0&&key[len]!='\0'){
-            res=1;   /* pair 的键比 seg 长 */
+static int confc_append_commented(confc_array_t *arr,confc_type_t *value,confc_comment_t *note){
+    if(arr->comments||note->before||note->eol){
+        int first=arr->comments==NULL;
+        confc_comment_t *comments;
+        CONFC_REALLOC(comments,arr->comments,(arr->size+1)*sizeof(*comments),return 1);
+        if(first){
+            memset(comments,0,arr->size*sizeof(*comments));
         }
-        if(res==0){
-            return table->pairs[mid].value;
-        }else if(res<0){
+        arr->comments=comments;
+        comments[arr->size]=*note;
+        comments[arr->size].tp=CONFC_COMMENT;
+    }
+    return confc_array_append(arr,value);
+}
+
+/* 同名注释在值之前；查找和插入必须按相同的顺序二分。 */
+static size_t confc_pair_position(confc_table_t *table,const char *seg,size_t len,int comment){
+    size_t l=0,r=table->size;
+    while(l<r){
+        size_t mid=l+(r-l)/2;
+        confc_pair_t *pair=&table->pairs[mid];
+        int cmp=strncmp(pair->key,seg,len);
+        if(!cmp&&pair->key[len]){
+            cmp=1;
+        }
+        if(cmp<0||(!cmp&&!comment&&*pair->value==CONFC_COMMENT)){
             l=mid+1;
         }else{
-            r=mid-1;
+            r=mid;
         }
     }
+    return l;
+}
+
+static confc_pair_t *confc_table_pair(confc_table_t *table,const char *seg,size_t len){
+    if(!table){
+        return NULL;
+    }
+    size_t pos=confc_pair_position(table,seg,len,0);
+    if(pos==table->size){
+        return NULL;
+    }
+    confc_pair_t *pair=&table->pairs[pos];
+    return !strncmp(pair->key,seg,len)&&!pair->key[len]?pair:NULL;
+}
+
+static confc_comment_t *confc_pair_comment(confc_table_t *table,confc_pair_t *pair){
+    if(!pair||pair==table->pairs||strcmp(pair[-1].key,pair->key)){
+        return NULL;
+    }
+    return confc_take_comment(pair[-1].value);
+}
+
+static confc_comment_t *confc_key_comment(confc_table_t *table,confc_pair_t *pair,const char *key){
+    if(pair){
+        return confc_pair_comment(table,pair);
+    }
+    size_t pos=confc_pair_position(table,key,strlen(key),1);
+    if(pos<table->size&&!strcmp(table->pairs[pos].key,key)){
+        return confc_take_comment(table->pairs[pos].value);
+    }
     return NULL;
+}
+
+static confc_type_t *confc_table_get(confc_table_t *table,const char *seg,size_t len){
+    confc_pair_t *pair=confc_table_pair(table,seg,len);
+    return pair?pair->value:NULL;
 }
 
 char *confc_take_string(confc_type_t *tp){
@@ -838,7 +1023,91 @@ int confc_is_null(confc_type_t *tp){
     return tp==NULL||*tp==CONFC_NULL;
 }
 
-confc_type_t *confc_find(confc_type_t *root,const char *key){
+/* 传入的节点由表接管；覆盖时只替换同类节点。 */
+int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value){
+    if(!table||!key){
+        confc_log_err("confc_add_pair: table or key is NULL\n");
+        confc_free_value(value);
+        return 1;
+    }
+    if(!value){
+        value=confc_new_node(sizeof(confc_type_t),CONFC_NULL);
+        if(!value){
+            return 1;
+        }
+    }
+    int comment=*value==CONFC_COMMENT;
+    size_t len=strlen(key);
+    size_t pos=confc_pair_position(table,key,len,comment);
+    if(pos<table->size&&!strcmp(table->pairs[pos].key,key)&&
+        (*table->pairs[pos].value==CONFC_COMMENT)==comment){
+        if(table->pairs[pos].value!=value){
+            confc_free_value(table->pairs[pos].value);
+            table->pairs[pos].value=value;
+        }
+        return 0;
+    }
+    char *copy;
+    CONFC_MALLOC(copy,len+1,confc_free_value(value); return 1);
+    memcpy(copy,key,len+1);
+    confc_pair_t *pairs;
+    CONFC_REALLOC(pairs,table->pairs,(table->size+1)*sizeof(*pairs),free(copy); confc_free_value(value); return 1);
+    memmove(pairs+pos+1,pairs+pos,(table->size-pos)*sizeof(*pairs));
+    pairs[pos]=(confc_pair_t){copy,value};
+    table->pairs=pairs;
+    table->size++;
+    return 0;
+}
+
+static int confc_store_comment(confc_table_t *table,const char *key,const confc_comment_t *src){
+    if(!src||(!src->before&&!src->eol)){
+        size_t pos=confc_pair_position(table,key,strlen(key),1);
+        if(pos<table->size&&*table->pairs[pos].value==CONFC_COMMENT&&
+            !strcmp(table->pairs[pos].key,key)){
+            free(table->pairs[pos].key);
+            confc_free_value(table->pairs[pos].value);
+            table->size--;
+            memmove(table->pairs+pos,table->pairs+pos+1,(table->size-pos)*sizeof(*table->pairs));
+        }
+        return 0;
+    }
+    confc_comment_t *node;
+    CONFC_MALLOC(node,sizeof(*node),return 1);
+    if(confc_copy_comment(node,src)){
+        free(node);
+        return 1;
+    }
+    return confc_add_pair(table,key,&node->tp);
+}
+
+static int confc_insert_pair(confc_table_t *table,const char *key,confc_type_t *value,confc_comment_t *note){
+    if(confc_add_pair(table,key,value)){
+        return 1;
+    }
+    if(note&&(note->before||note->eol)&&confc_store_comment(table,key,note)){
+        return 1;
+    }
+    if(note){
+        confc_clear_comment(note);
+    }
+    return 0;
+}
+
+static confc_comment_t *confc_array_comment(confc_array_t *arr,size_t idx,int create){
+    if(idx>=arr->size){
+        return NULL;
+    }
+    if(!arr->comments&&create){
+        arr->comments=calloc(arr->size,sizeof(*arr->comments));
+        if(!arr->comments){
+            confc_log_err("confc_array_comment: out of memory\n");
+            return NULL;
+        }
+    }
+    return arr->comments?&arr->comments[idx]:NULL;
+}
+
+static confc_type_t *confc_resolve(confc_type_t *root,const char *key,confc_comment_t **note,int create,confc_table_t **parent){
     if(root==NULL||key==NULL||key[0]=='\0'){
         return NULL;
     }
@@ -857,6 +1126,7 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
                 return NULL;
             }
             cur=(confc_type_t *)confc_index_at(arr->items,arr->size,idx);
+            *note=!*p?confc_array_comment(arr,idx,create):NULL;
         }else{
             const char *end=p;
             while(*end!='\0'&&*end!='.'&&*end!='['){
@@ -866,7 +1136,13 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
                 return NULL;
             }
             if(*cur==CONFC_TABLE){
-                cur=confc_table_get((confc_table_t *)cur,p,(size_t)(end-p));
+                confc_table_t *table=(confc_table_t *)cur;
+                confc_pair_t *pair=confc_table_pair(table,p,(size_t)(end-p));
+                cur=pair?pair->value:NULL;
+                if(!*end&&parent){
+                    *parent=table;
+                }
+                *note=!*end?confc_key_comment(table,pair,p):NULL;
             }else if(*cur==CONFC_ARRAY||*cur==CONFC_ARRAY_OF_TABLES){
                 confc_array_t *arr=(confc_array_t *)cur;
                 size_t idx;
@@ -874,6 +1150,7 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
                     return NULL;
                 }
                 cur=(confc_type_t *)confc_index_at(arr->items,arr->size,idx);
+                *note=!*end?confc_array_comment(arr,idx,create):NULL;
             }else{
                 return NULL;
             }
@@ -900,6 +1177,45 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
     }
 }
 
+confc_type_t *confc_find(confc_type_t *root,const char *key){
+    confc_comment_t *note=NULL;
+    return confc_resolve(root,key,&note,0,NULL);
+}
+
+const confc_comment_t *confc_find_comment(confc_type_t *root,const char *key){
+    confc_comment_t *note=NULL;
+    confc_resolve(root,key,&note,0,NULL);
+    if(!note||(!note->before&&!note->eol)){
+        return NULL;
+    }
+    return note;
+}
+
+int confc_set_comment(confc_t *doc,const char *key,const confc_comment_t *comment){
+    if(!doc){
+        confc_log_err("confc_set_comment: doc is NULL\n");
+        return 1;
+    }
+    confc_comment_t *note=key?NULL:&doc->comment;
+    confc_table_t *parent=NULL;
+    if(key&&!confc_resolve(doc->root,key,&note,comment!=NULL,&parent)&&!(parent&&note)){
+        confc_log_err("confc_set_comment: key not found\n");
+        return 1;
+    }
+    if(parent){
+        if(comment&&(!confc_valid_lines(comment->before,0,0)||!confc_valid_lines(comment->eol,0,1))){
+            confc_log_err("confc_set_comment: invalid comment\n");
+            return 1;
+        }
+        const char *dot=strrchr(key,'.');
+        return confc_store_comment(parent,dot?dot+1:key,comment);
+    }
+    if(!note){
+        return comment!=NULL;
+    }
+    return confc_replace_comment(note,comment,0,key==NULL);
+}
+
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name){
     if(table==NULL||name==NULL){
         return NULL;
@@ -911,62 +1227,12 @@ confc_type_t *confc_lookup_table(confc_table_t *table,const char *name){
     return NULL;
 }
 
-/* key 会被拷贝；value 的所有权总是交给本函数（重复键覆盖旧值，失败时也会释放）。
-   value 为 NULL 时补一个 null 节点。成功返回 0；参数非法或分配失败返回 1。
-   pairs 始终按 key 升序保存，查找才能二分 */
-int confc_add_pair(confc_table_t *table,const char *key,confc_type_t *value){
-    if(table==NULL||key==NULL){
-        confc_log_err("confc_add_pair: table or key is NULL\n");
-        confc_free_value(value);
-        return 1;
-    }
-    if(value==NULL){
-        value=confc_new_node(sizeof(confc_type_t),CONFC_NULL);
-        if(value==NULL){
-            return 1;
-        }
-    }
-
-    char *copy;
-    CONFC_MALLOC(copy,strlen(key)+1,confc_free_value(value); return 1);
-    strcpy(copy,key);
-
-    /* 二分找插入位置：第一个不小于 key 的下标 */
-    size_t l=0;
-    size_t r=table->size;
-    while(l<r){
-        size_t mid=l+(r-l)/2;
-        if(strcmp(table->pairs[mid].key,key)<0){
-            l=mid+1;
-        }else{
-            r=mid;
-        }
-    }
-    if(l<table->size&&strcmp(table->pairs[l].key,key)==0){
-        /* 键已存在：只换 value */
-        if(table->pairs[l].value!=value){
-            confc_free_value(table->pairs[l].value);
-        }
-        table->pairs[l].value=value;
-        free(copy);
-        return 0;
-    }
-
-    confc_pair_t *pairs;
-    CONFC_REALLOC(pairs,table->pairs,((table->size+1)*sizeof(confc_pair_t)),free(copy); confc_free_value(value); return 1);
-    memmove(&pairs[l+1],&pairs[l],(table->size-l)*sizeof(confc_pair_t));
-    pairs[l].key=copy;
-    pairs[l].value=value;
-    table->pairs=pairs;
-    table->size++;
-    return 0;
-}
-
 void confc_unload(confc_t *doc){
     if(doc==NULL){
         return;
     }
     confc_free_value(doc->root);
+    confc_clear_comment(&doc->comment);
     doc->root=NULL;
 }
 
@@ -1050,7 +1316,7 @@ static confc_type_t *confc_copy_qjson(const qjson_type_t *src){
 }
 
 confc_t confc_from_qjson(const qjson_t *file){
-    confc_t doc={NULL};
+    confc_t doc={0};
     if(file!=NULL&&file->root!=NULL){
         doc.root=confc_copy_qjson(file->root);
     }
@@ -1252,7 +1518,7 @@ static confc_type_t *confc_copy_xml_element(const xml_element_t *elem){
 }
 
 confc_t confc_from_xml(const xml_t *file){
-    confc_t doc={NULL};
+    confc_t doc={0};
     if(file==NULL||file->root==NULL||*file->root!=XML_ELEMENT){
         return doc;
     }
@@ -1279,7 +1545,7 @@ confc_t confc_from_xml(const xml_t *file){
    （INI 没有类型）。返回的树持有自己的拷贝，和原来的 ini_t 互不影响；
    file 为 NULL 或分配失败时 root 为 NULL */
 confc_t confc_from_ini(const ini_t *file){
-    confc_t ret={NULL};
+    confc_t ret={0};
     if(file==NULL){
         return ret;
     }
@@ -1302,6 +1568,10 @@ confc_t confc_from_ini(const ini_t *file){
                 confc_free_value(root);
                 return ret;
             }
+            if(confc_store_comment((confc_table_t *)root,name,&section->comment)){
+                confc_free_value(root);
+                return ret;
+            }
         }
 
         for(size_t p=0;p<section->pair_size;p++){
@@ -1320,14 +1590,18 @@ confc_t confc_from_ini(const ini_t *file){
             ((confc_string_t *)value)->str=copy;
             ((confc_string_t *)value)->size=strlen(str);
 
-            if(confc_add_pair((confc_table_t *)table,key,value)!=0){
-                /* 失败时 value 已经由 add_pair 释放 */
+            if(confc_add_pair((confc_table_t *)table,key,value)||
+                confc_store_comment((confc_table_t *)table,key,&section->pairs[p].comment)){
                 confc_free_value(root);
                 return ret;
             }
         }
     }
 
+    if(confc_copy_comment(&ret.comment,&file->comment)){
+        confc_free_value(root);
+        return ret;
+    }
     ret.root=root;
     return ret;
 }
@@ -1336,16 +1610,16 @@ void toml_write(FILE *fp,confc_t *doc){
     confc_write_toml(fp,doc);
 }
 
-static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i);
-static confc_type_t *toml_parse_inline_table(const char *file,size_t *i);
+static void toml_parse_array(confc_comment_t *note,confc_array_t *arr,const char *file,size_t *i);
+static confc_type_t *toml_parse_inline_table(confc_comment_t *note,const char *file,size_t *i);
 
-static confc_type_t *yaml_parse_node(const char *file,size_t *i,int col,int parent_indent);
-static confc_type_t *yaml_parse_block(const char *file,size_t *i,int indent,int parent_indent);
-static confc_type_t *yaml_parse_sequence(const char *file,size_t *i,int indent);
-static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent);
-static confc_type_t *yaml_parse_flow_value(const char *file,size_t *i);
-static confc_type_t *yaml_parse_flow_seq(const char *file,size_t *i);
-static confc_type_t *yaml_parse_flow_map(const char *file,size_t *i);
+static confc_type_t *yaml_parse_node(confc_comment_t *note,const char *file,size_t *i,int col,int parent_indent);
+static confc_type_t *yaml_parse_block(confc_comment_t *note,const char *file,size_t *i,int indent,int parent_indent);
+static confc_type_t *yaml_parse_sequence(const char *file,size_t *i,int indent,confc_comment_t *first);
+static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent,confc_comment_t *first);
+static confc_type_t *yaml_parse_flow_value(confc_comment_t *note,const char *file,size_t *i);
+static confc_type_t *yaml_parse_flow_seq(confc_comment_t *note,const char *file,size_t *i);
+static confc_type_t *yaml_parse_flow_map(confc_comment_t *note,const char *file,size_t *i);
 
 static confc_type_t *json_parse_value(const char *file,size_t *i,int depth);
 static confc_type_t *json_parse_array(const char *file,size_t *i,int depth);
@@ -1377,11 +1651,12 @@ typedef struct {
     FILE *fp;
     da_str *mem;
     int failed;
+    int at_start;
 }confc_out_t;
 
 static void confc_toml_value(confc_out_t *out,confc_type_t *v);
 static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path);
-static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent);
+static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent,const char *end);
 static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent);
 static void confc_yaml_array(confc_out_t *out,confc_array_t *arr,int indent);
 static void confc_json_value(confc_out_t *out,confc_type_t *v);
@@ -2314,14 +2589,14 @@ ini_t ini_load(const char *filename){
     return ret;
 }
 
-static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char *file,size_t *i){
+static void ini_parse_per_line(ini_t *ret,confc_comment_t *pending,ini_section_t **now_section,const char *file,size_t *i){
 #define i (*i)
 
     da_str key,value;
     da_init(&key);
     da_init(&value);
 
-    while(file[i]==' '){
+    while(file[i]==' '||file[i]=='\t'){
         i++;
     }
     if(file[i]=='\n'||file[i]=='\r'||file[i]=='\0'){
@@ -2350,14 +2625,21 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
         }
 
         da_add(sizeof(char),&key,"");
-        ini_section_t section={.name=key.arr};
+        size_t end=i+1;
+        end+=strspn(file+end," \t");
+        if(file[end]=='#'||file[end]==';'){
+            confc_save_comment(&pending->eol,file+end,0);
+        }
+        ini_section_t section={.name=key.arr,.comment=*pending};
         *now_section=ini_add_section(ret,&section);
+        confc_clear_comment(pending);
         da_clear(&key);
         while(file[i]!='\n'&&file[i]!='\0'){
             i++;
         }
         return;
-    }else if(file[i]=='#'){
+    }else if(file[i]=='#'||file[i]==';'){
+        confc_save_comment(&pending->before,file+i,1);
         while(file[i]!='\n'&&file[i]!='\0'){
             i++;
         }
@@ -2387,11 +2669,14 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
     }
 
     i++;
-    while(file[i]==' '){
+    while(file[i]==' '||file[i]=='\t'){
         i++;
     }
     const char *value_start=&file[i];
     while(file[i]!='#'&&file[i]!='\r'&&file[i]!='\n'&&file[i]!='\0'){
+        if(file[i]==';'&&(file[i-1]==' '||file[i-1]=='\t')){
+            break;
+        }
         i++;
     }
     da_add_range(sizeof(char),&value,value_start,(size_t)(&file[i]-value_start));
@@ -2401,17 +2686,21 @@ static void ini_parse_per_line(ini_t *ret,ini_section_t **now_section,const char
     L_ADD_PAIR:
     da_add(sizeof(char),&value,"");
 
-    ini_pair_t pair={.key=key.arr,.value=value.arr};
+    if(file[i]=='#'||file[i]==';'){
+        confc_save_comment(&pending->eol,file+i,0);
+    }
+    ini_pair_t pair={.key=key.arr,.value=value.arr,.comment=*pending};
     if(*now_section==NULL){
         /* 根层的键放在一个名字为 "" 的 section 里；名字由 ini_add_section 复制 */
         ini_section_t section={.name=""};
         *now_section=ini_add_section(ret,&section);
     }
     ini_add_pair(*now_section,&pair);
+    confc_clear_comment(pending);
     da_clear(&key);
     da_clear(&value);
 
-    if(file[i]=='#'){
+    if(file[i]=='#'||file[i]==';'){
         while(file[i]!='\n'&&file[i]!='\0'){
             i++;
         }
@@ -2426,14 +2715,17 @@ ini_t ini_load_from_memory(const char *file){
     }
     ini_section_t *now_section=NULL;
 
-    size_t i=0;
+    confc_comment_t pending={0};
+    size_t i=confc_read_header(file,&ret.comment.before,1);
     while(file[i]!='\0'){
-        ini_parse_per_line(&ret,&now_section,file,&i);
+        ini_parse_per_line(&ret,&pending,&now_section,file,&i);
         if(file[i]!='\0'){
             i++;
         }
     }
 
+    ret.comment.tp=CONFC_COMMENT;
+    ret.comment.eol=pending.before;
     return ret;
 }
 
@@ -2442,16 +2734,98 @@ void ini_unload(ini_t *file){
         return;
     }
     for(size_t i=0;i<file->section_size;i++){
+        confc_clear_comment(&file->sections[i].comment);
         free(file->sections[i].name);
         for(size_t j=0;j<file->sections[i].pair_size;j++){
+            confc_clear_comment(&file->sections[i].pairs[j].comment);
             free(file->sections[i].pairs[j].key);
             free(file->sections[i].pairs[j].value);
         }
         free(file->sections[i].pairs);
     }
+    confc_clear_comment(&file->comment);
     free(file->sections);
     file->sections=NULL;
     file->section_size=0;
+}
+
+/* 排序后首键可能带注释，空行防止重新加载时被并入文件头。 */
+static int ini_header_gap(const ini_t *file){
+    if(!file->section_size){
+        return file->comment.eol!=NULL;
+    }
+    const ini_section_t *first=file->sections;
+    if(first->name&&*first->name){
+        return first->comment.before!=NULL;
+    }
+    return first->pair_size&&first->pairs[0].comment.before;
+}
+
+/* 三种输出共用分段顺序，避免文件、内存和 fd 对注释的处理不同。 */
+static int ini_write_text(FILE *fp,da_str *mem,int fd,const char *text){
+    if(!text||!*text){
+        return 0;
+    }
+    if(fp){
+        return fputs(text,fp)==EOF;
+    }
+    size_t len=strlen(text);
+    if(mem){
+        return da_add_range(sizeof(char),mem,text,len);
+    }
+#if CONFC_POSIX_IO
+    while(len){
+        ssize_t got=write(fd,text,len);
+        if(got==-1&&errno==EINTR){
+            continue;
+        }
+        if(got<=0){
+            return 1;
+        }
+        text+=got;
+        len-=(size_t)got;
+    }
+#else
+    (void)fd;
+#endif
+    return 0;
+}
+
+static int ini_write_all(ini_t *file,FILE *fp,da_str *mem,int fd){
+#define INI_PUT(text) do{ if(ini_write_text(fp,mem,fd,text)){ return 1; } }while(0)
+    INI_PUT(file->comment.before);
+    if(ini_header_gap(file)){
+        INI_PUT("\n");
+    }
+    for(size_t i=0;i<file->section_size;i++){
+        ini_section_t *section=&file->sections[i];
+        INI_PUT(section->comment.before);
+        if(section->name&&section->name[0]){
+            INI_PUT("[");
+            INI_PUT(section->name);
+            INI_PUT("]");
+            if(section->comment.eol){
+                INI_PUT(" ");
+                INI_PUT(section->comment.eol);
+            }
+            INI_PUT("\n");
+        }
+        for(size_t j=0;j<section->pair_size;j++){
+            ini_pair_t *pair=&section->pairs[j];
+            INI_PUT(pair->comment.before);
+            INI_PUT(pair->key);
+            INI_PUT("=");
+            INI_PUT(pair->value);
+            if(pair->comment.eol){
+                INI_PUT(" ");
+                INI_PUT(pair->comment.eol);
+            }
+            INI_PUT("\n");
+        }
+    }
+    INI_PUT(file->comment.eol);
+#undef INI_PUT
+    return 0;
 }
 
 char *ini_write_to_memory(ini_t *file){
@@ -2459,36 +2833,9 @@ char *ini_write_to_memory(ini_t *file){
         confc_log_err("ini_write_to_memory: file is nullptr\n");
         return NULL;
     }
-
     da_str mem;
     da_init(&mem);
-
-    int failed=0;
-
-    for(size_t i=0;i<file->section_size;i++){
-        ini_section_t *section=&file->sections[i];
-        if(section->name!=NULL&&section->name[0]!='\0'){
-            failed|=da_add(sizeof(char),&mem,"[");
-            failed|=confc_append_range(&mem,section->name,section->name+strlen(section->name));
-            failed|=da_add(sizeof(char),&mem,"]");
-            failed|=da_add(sizeof(char),&mem,"\n");
-        }
-        for(size_t j=0;j<section->pair_size;j++){
-            ini_pair_t *pair=&section->pairs[j];
-            if(pair->key!=NULL){
-                failed|=confc_append_range(&mem,pair->key,pair->key+strlen(pair->key));
-            }
-            failed|=da_add(sizeof(char),&mem,"=");
-            if(pair->value!=NULL){
-                failed|=confc_append_range(&mem,pair->value,pair->value+strlen(pair->value));
-            }
-            failed|=da_add(sizeof(char),&mem,"\n");
-        }
-    }
-
-    failed|=da_add(sizeof(char),&mem,"");
-
-    if(failed){
+    if(ini_write_all(file,NULL,&mem,-1)||da_add(sizeof(char),&mem,"")){
         confc_log_err("ini_write_to_memory: out of memory\n");
         da_clear(&mem);
         return NULL;
@@ -2501,80 +2848,21 @@ void ini_write(FILE *fp,ini_t *file){
         confc_log_err("ini_write: nullptr argument\n");
         return;
     }
-
-    for(size_t i=0;i<file->section_size;i++){
-        ini_section_t *section=&file->sections[i];
-        if(section->name!=NULL&&section->name[0]!='\0'){
-            fputc('[',fp);
-            fputs(section->name,fp);
-            fputc(']',fp);
-            fputc('\n',fp);
-        }
-        for(size_t j=0;j<section->pair_size;j++){
-            ini_pair_t *pair=&section->pairs[j];
-            if(pair->key!=NULL){
-                fputs(pair->key,fp);
-            }
-            fputc('=',fp);
-            if(pair->value!=NULL){
-                fputs(pair->value,fp);
-            }
-            fputc('\n',fp);
-        }
+    if(ini_write_all(file,fp,NULL,-1)){
+        confc_log_err("ini_write: write failed\n");
     }
 }
 
 #if CONFC_POSIX_IO
-
-static int ini_write_pieces(int fd,const char **piece,const size_t *size,size_t count){
-    for(size_t k=0,off=0;k<count;){
-        if(off==size[k]){
-            k++;
-            off=0;
-            continue;
-        }
-        ssize_t got=write(fd,piece[k]+off,size[k]-off);
-        if(got<=0){
-            if(got==-1&&errno==EINTR){
-                continue;
-            }
-            return 1;
-        }
-        off+=(size_t)got;
-    }
-    return 0;
-}
-
 void ini_write_fd(int fd,ini_t *file){
     if(file==NULL){
         confc_log_err("ini_write_fd: file is nullptr\n");
         return;
     }
-
-    for(size_t i=0;i<file->section_size;i++){
-        ini_section_t *section=&file->sections[i];
-
-        if(section->name!=NULL&&section->name[0]!='\0'){
-            const char *piece[3]={"[",section->name,"]\n"};
-            size_t size[3]={1,strlen(section->name),2};
-
-            if(ini_write_pieces(fd,piece,size,3)!=0){
-                return;
-            }
-        }
-
-        for(size_t j=0;j<section->pair_size;j++){
-            ini_pair_t *pair=&section->pairs[j];
-            const char *piece[4]={pair->key?pair->key:"","=",pair->value?pair->value:"","\n"};
-            size_t size[4]={strlen(piece[0]),1,strlen(piece[2]),1};
-
-            if(ini_write_pieces(fd,piece,size,4)!=0){
-                return;
-            }
-        }
+    if(ini_write_all(file,NULL,NULL,fd)){
+        confc_log_err("ini_write_fd: write failed\n");
     }
 }
-
 #endif
 
 ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
@@ -2589,11 +2877,16 @@ ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
     strcpy(name,src_name);
     ini_section_t sec=*section;
     sec.name=name;
+    if(confc_copy_comment(&sec.comment,&section->comment)){
+        free(name);
+        return NULL;
+    }
 
     if(file->section_size==0){
         file->sections=malloc(sizeof(ini_section_t));
         if(!file->sections){
             confc_log_err("ini_add_section: malloc %zu bytes failed: %s\n",sizeof(ini_section_t),strerror(errno));
+            confc_clear_comment(&sec.comment);
             free(name);
             return NULL;
         }
@@ -2611,6 +2904,7 @@ ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
             for(size_t i=0;i<sec.pair_size;i++){
                 ini_add_pair(&file->sections[mid],&sec.pairs[i]);
             }
+            confc_clear_comment(&sec.comment);
             free(name);
             return &file->sections[mid];
         }else if(res<0){
@@ -2620,7 +2914,7 @@ ini_section_t *ini_add_section(ini_t *file,ini_section_t *section){
         }
     }
     ini_section_t *sections;
-    CONFC_REALLOC(sections,file->sections,((file->section_size+1)*sizeof(ini_section_t)),free(name); return NULL);
+    CONFC_REALLOC(sections,file->sections,((file->section_size+1)*sizeof(ini_section_t)),confc_clear_comment(&sec.comment); free(name); return NULL);
     file->sections=sections;
     memmove(&file->sections[l+1],&file->sections[l],(file->section_size-l)*sizeof(ini_section_t));
     memcpy(&file->sections[l],&sec,sizeof(ini_section_t));
@@ -2651,12 +2945,18 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
         return;
     }
     strcpy(p.value,src_value);
+    if(confc_copy_comment(&p.comment,&pair->comment)){
+        free(p.key);
+        free(p.value);
+        return;
+    }
 
     if(section->pair_size==0){
         section->pairs=malloc(sizeof(ini_pair_t));
         if(!section->pairs){
             confc_log_err("ini_add_pair: malloc %zu bytes failed: %s\n",sizeof(ini_pair_t),strerror(errno));
             free(p.key);
+            confc_clear_comment(&p.comment);
             free(p.value);
             return;
         }
@@ -2671,6 +2971,11 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
         mid=l+(r-l)/2;
         int res=strcmp(section->pairs[mid].key,p.key);
         if(res==0){
+            if(!p.comment.before&&!p.comment.eol){
+                p.comment=section->pairs[mid].comment;
+            }else{
+                confc_clear_comment(&section->pairs[mid].comment);
+            }
             free(section->pairs[mid].key);
             free(section->pairs[mid].value);
             memcpy(&section->pairs[mid],&p,sizeof(ini_pair_t));
@@ -2682,7 +2987,7 @@ void ini_add_pair(ini_section_t *section,ini_pair_t *pair){
         }
     }
     ini_pair_t *pairs;
-    CONFC_REALLOC(pairs,section->pairs,((section->pair_size+1)*sizeof(ini_pair_t)),free(p.key); free(p.value); return);
+    CONFC_REALLOC(pairs,section->pairs,((section->pair_size+1)*sizeof(ini_pair_t)),confc_clear_comment(&p.comment); free(p.key); free(p.value); return);
     section->pairs=pairs;
     memmove(&section->pairs[l+1],&section->pairs[l],(section->pair_size-l)*sizeof(ini_pair_t));
     memcpy(&section->pairs[l],&p,sizeof(ini_pair_t));
@@ -2716,10 +3021,12 @@ int ini_del_section(ini_t *file,const char *section){
 
     ini_section_t *now=&file->sections[mid];
     for(size_t i=0;i<now->pair_size;i++){
+        confc_clear_comment(&now->pairs[i].comment);
         free(now->pairs[i].key);
         free(now->pairs[i].value);
     }
     free(now->pairs);
+    confc_clear_comment(&now->comment);
     free(now->name);
 
     memmove(&file->sections[mid],&file->sections[mid+1],(file->section_size-mid-1)*sizeof(ini_section_t));
@@ -2770,6 +3077,7 @@ int ini_del_pair_from_section(ini_section_t *section,const char *key){
         return 2;
     }
 
+    confc_clear_comment(&section->pairs[mid].comment);
     free(section->pairs[mid].key);
     free(section->pairs[mid].value);
 
@@ -2785,14 +3093,35 @@ int ini_del_pair_from_section(ini_section_t *section,const char *key){
     return 0;
 }
 
-const char *ini_find(ini_t *file,const char *key){
+static ini_pair_t *ini_lookup_pair(ini_section_t *section,const char *key){
+    if(section==NULL||key==NULL||section->pair_size==0){
+        return NULL;
+    }
+
+    size_t l=0,r=section->pair_size-1;
+    size_t mid=l+(r-l)/2;
+    while(l<=r&&r!=(size_t)-1){
+        mid=l+(r-l)/2;
+        int res=strcmp(section->pairs[mid].key,key);
+        if(res==0){
+            return &section->pairs[mid];
+        }else if(res<0){
+            l=mid+1;
+        }else{
+            r=mid-1;
+        }
+    }
+    return NULL;
+}
+
+static ini_pair_t *ini_find_pair(ini_t *file,const char *key){
     if(file==NULL||key==NULL){
         return NULL;
     }
 
     da_str sec;
     da_init(&sec);
-    const char *ret=NULL;
+    ini_pair_t *ret=NULL;
 
     /* 从最后一个 '.' 往前试：前缀当 section 名，后缀当键名。
        section 名本身可以带 '.'（如 [a.b]），所以先试最深的拆分 */
@@ -2813,7 +3142,7 @@ const char *ini_find(ini_t *file,const char *key){
 
         ini_section_t *s=ini_lookup_section(file,sec.arr);
         if(s!=NULL){
-            ret=ini_lookup_from_section(s,dot+1);
+            ret=ini_lookup_pair(s,dot+1);
             if(ret!=NULL){
                 break;
             }
@@ -2825,7 +3154,39 @@ const char *ini_find(ini_t *file,const char *key){
         return ret;
     }
     /* 都不命中：整个 key 也许是根层的键（键名本身可以带 '.'） */
-    return ini_lookup(file,"",key);
+    return ini_lookup_pair(ini_lookup_section(file,""),key);
+}
+
+const char *ini_find(ini_t *file,const char *key){
+    ini_pair_t *pair=ini_find_pair(file,key);
+    return pair?pair->value:NULL;
+}
+
+static confc_comment_t *ini_comment_slot(ini_t *file,const char *key){
+    ini_pair_t *pair=ini_find_pair(file,key);
+    if(pair){
+        return &pair->comment;
+    }
+    ini_section_t *section=ini_lookup_section(file,key);
+    return section?&section->comment:NULL;
+}
+
+const confc_comment_t *ini_find_comment(ini_t *file,const char *key){
+    confc_comment_t *note=ini_comment_slot(file,key);
+    return note&&(note->before||note->eol)?note:NULL;
+}
+
+int ini_set_comment(ini_t *file,const char *key,const confc_comment_t *comment){
+    if(!file){
+        confc_log_err("ini_set_comment: file is NULL\n");
+        return 1;
+    }
+    confc_comment_t *note=key?ini_comment_slot(file,key):&file->comment;
+    if(!note){
+        confc_log_err("ini_set_comment: key not found\n");
+        return 1;
+    }
+    return confc_replace_comment(note,comment,1,key==NULL);
 }
 
 const char *ini_lookup(ini_t *file,const char *section,const char *key){
@@ -2857,24 +3218,8 @@ ini_section_t *ini_lookup_section(ini_t *file,const char *name){
 }
 
 const char *ini_lookup_from_section(ini_section_t *section,const char *key){
-    if(section==NULL||key==NULL||section->pair_size==0){
-        return NULL;
-    }
-
-    size_t l=0,r=section->pair_size-1;
-    size_t mid=l+(r-l)/2;
-    while(l<=r&&r!=(size_t)-1){
-        mid=l+(r-l)/2;
-        int res=strcmp(section->pairs[mid].key,key);
-        if(res==0){
-            return section->pairs[mid].value;
-        }else if(res<0){
-            l=mid+1;
-        }else{
-            r=mid-1;
-        }
-    }
-    return NULL;
+    ini_pair_t *pair=ini_lookup_pair(section,key);
+    return pair?pair->value:NULL;
 }
 
 
@@ -2882,7 +3227,7 @@ const char *ini_lookup_from_section(ini_section_t *section,const char *key){
 
 
 toml_t toml_load(const char *filename){
-    toml_t ret={NULL};
+    toml_t ret={0};
     char *mem=confc_read_file(filename,"toml_load");
     if(mem==NULL){
         return ret;
@@ -2997,7 +3342,7 @@ static confc_type_t *toml_parse_string(const char *file,size_t *i){
 #define toml_value_end(c) ((c)=='\0'||(c)=='\n'||(c)=='\r'||(c)==' '||(c)=='\t'||(c)=='#'||(c)==','||(c)==']'||(c)=='}')
 
 /* 解析一个值：字符串、数组、内联表、布尔、日期、整数、浮点 */
-static confc_type_t *toml_parse_value(const char *file,size_t *i){
+static confc_type_t *toml_parse_value(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     /* 字符串 */
@@ -3007,7 +3352,7 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
 
     /* 内联表 */
     if(file[i]=='{'){
-        return toml_parse_inline_table(file,&i);
+        return toml_parse_inline_table(note,file,&i);
     }
 
     /* 数组 */
@@ -3016,9 +3361,10 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
         CONFC_MALLOC(arr,sizeof(confc_array_t),return NULL);
         arr->tp=CONFC_ARRAY;
         arr->items=NULL;
+        arr->comments=NULL;
         arr->size=0;
 
-        toml_parse_array(arr,file,&i);
+        toml_parse_array(note,arr,file,&i);
         return (confc_type_t *)arr;
     }
 
@@ -3097,7 +3443,7 @@ static confc_type_t *toml_parse_value(const char *file,size_t *i){
 }
 
 /* 解析一个数组，元素交给 toml_parse_value（所以数组里可以再套数组） */
-static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i){
+static void toml_parse_array(confc_comment_t *note,confc_array_t *arr,const char *file,size_t *i){
 #define i (*i)
 
     if(file[i]!='['){
@@ -3111,6 +3457,7 @@ static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i){
             i++;
         }
         if(file[i]=='#'){
+            confc_save_comment(&note->before,file+i,1);
             while(file[i]!='\0'&&file[i]!='\n'){
                 i++;
             }
@@ -3120,7 +3467,7 @@ static void toml_parse_array(confc_array_t *arr,const char *file,size_t *i){
             break;
         }
 
-        confc_type_t *v=toml_parse_value(file,&i);
+        confc_type_t *v=toml_parse_value(note,file,&i);
         if(v==NULL){
             break;
         }
@@ -3248,17 +3595,17 @@ static confc_table_t *toml_key_parent(confc_table_t *table,const toml_segments_t
 }
 
 /* 值的所有权在成功和失败时都由本函数接管。 */
-static int toml_set_value(confc_table_t *table,const toml_segments_t *segs,confc_type_t *value){
+static int toml_set_value(confc_comment_t *note,confc_table_t *table,const toml_segments_t *segs,confc_type_t *value){
     table=toml_key_parent(table,segs);
     if(table==NULL){
         confc_free_value(value);
         return 1;
     }
-    return confc_add_pair(table,segs->arr[segs->size-1],value);
+    return confc_insert_pair(table,segs->arr[segs->size-1],value,note);
 }
 
 /* 解析内联表 { key = value,... }；键支持 dotted key，值递归交给 toml_parse_value */
-static confc_type_t *toml_parse_inline_table(const char *file,size_t *i){
+static confc_type_t *toml_parse_inline_table(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
     confc_table_t *table=toml_new_table();
     if(table==NULL){
@@ -3279,8 +3626,8 @@ static confc_type_t *toml_parse_inline_table(const char *file,size_t *i){
         if(!failed&&file[i]=='='){
             i++;
             i+=strspn(file+i," \t\r\n");
-            confc_type_t *value=toml_parse_value(file,&i);
-            failed=value==NULL||toml_set_value(table,&segs,value);
+            confc_type_t *value=toml_parse_value(note,file,&i);
+            failed=value==NULL||toml_set_value(NULL,table,&segs,value);
         }else{
             failed=1;
         }
@@ -3320,12 +3667,13 @@ static int toml_parse_header_end(const char *file,size_t *i,int aot){
     return 0;
 }
 
-static confc_table_t *toml_append_array_table(confc_table_t *cur,char *last,confc_type_t *exist){
+static confc_table_t *toml_append_array_table(confc_comment_t *note,confc_table_t *cur,char *last,confc_type_t *exist){
     if(exist==NULL){
         confc_array_t *arr=malloc(sizeof(confc_array_t));
         if(arr!=NULL){
             arr->tp=CONFC_ARRAY_OF_TABLES;
             arr->items=NULL;
+            arr->comments=NULL;
             arr->size=0;
             confc_add_pair(cur,last,(confc_type_t *)arr);
             exist=confc_table_get(cur,last,strlen(last));
@@ -3337,15 +3685,10 @@ static confc_table_t *toml_append_array_table(confc_table_t *cur,char *last,conf
         confc_array_t *arr=(confc_array_t *)exist;
         confc_table_t *elem=toml_new_table();
         if(elem!=NULL){
-            confc_type_t **items=realloc(arr->items,(arr->size+1)*sizeof(confc_type_t *));
-            if(items!=NULL){
-                arr->items=items;
-                arr->items[arr->size++]=(confc_type_t *)elem;
+            if(!confc_append_commented(arr,(confc_type_t *)elem,note)){
                 return elem;
-            }else{
-                confc_log_err("toml_parse_per_pair: realloc %zu bytes failed: %s\n",(size_t)((arr->size+1)*sizeof(confc_type_t *)),strerror(errno));
-                confc_free_value((confc_type_t *)elem);
             }
+            confc_free_value((confc_type_t *)elem);
         }
     }else if(exist!=NULL){
         confc_log_err("toml_parse_per_pair: \"%s\" already exists as a non-array value\n",last);
@@ -3371,7 +3714,7 @@ static confc_table_t *toml_open_table(confc_table_t *cur,char *last,confc_type_t
     return NULL;
 }
 
-static confc_table_t *toml_header_target(confc_table_t *root,const toml_segments_t *segs,int aot){
+static confc_table_t *toml_header_target(confc_comment_t *note,confc_table_t *root,const toml_segments_t *segs,int aot){
     confc_table_t *cur=toml_key_parent(root,segs);
     if(cur==NULL){
         return NULL;
@@ -3380,18 +3723,17 @@ static confc_table_t *toml_header_target(confc_table_t *root,const toml_segments
     char *last=segs->arr[segs->size-1];
     confc_type_t *exist=confc_table_get(cur,last,strlen(last));
     if(aot){
-        return toml_append_array_table(cur,last,exist);
+        return toml_append_array_table(note,cur,last,exist);
     }
-    return toml_open_table(cur,last,exist);
+    confc_table_t *target=toml_open_table(cur,last,exist);
+    if(target){
+        confc_store_comment(cur,last,note);
+        confc_clear_comment(note);
+    }
+    return target;
 }
 
-static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int *now_detached,const char *file,size_t *i){
-    *i+=strspn(file+*i," \t\r\n");
-    if(file[*i]=='#'||file[*i]=='\0'){
-        *i+=strcspn(file+*i,"\n");
-        return;
-    }
-
+static void toml_parse_per_pair(confc_comment_t *note,confc_table_t *ret,confc_table_t **now_table,int *now_detached,const char *file,size_t *i){
     int header=file[*i]=='[';
     int aot=header&&file[*i+1]=='[';
     if(header){
@@ -3410,7 +3752,11 @@ static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int
 
         confc_table_t *target=NULL;
         if(!bad&&toml_parse_header_end(file,i,aot)==0){
-            target=toml_header_target(ret,&segs,aot);
+            *i+=strspn(file+*i," \t");
+            if(file[*i]=='#'){
+                confc_save_comment(&note->eol,file+*i,0);
+            }
+            target=toml_header_target(note,ret,&segs,aot);
         }else{
             confc_log_err("toml_parse_per_pair: bad table header\n");
         }
@@ -3420,24 +3766,32 @@ static void toml_parse_per_pair(confc_table_t *ret,confc_table_t **now_table,int
             *now_table=toml_new_table();
             *now_detached=(*now_table!=NULL);
         }else{
+            *note=(confc_comment_t){0};
             *now_table=target;
             *now_detached=0;
         }
     }else if(!bad&&file[*i]=='='){
         (*i)++;
         *i+=strspn(file+*i," \t");
-        confc_type_t *value=toml_parse_value(file,i);
+        confc_type_t *value=toml_parse_value(note,file,i);
         if(value!=NULL){
-            toml_set_value(*now_table,&segs,value);
+            *i+=strspn(file+*i," \t");
+            if(file[*i]=='#'){
+                confc_save_comment(&note->eol,file+*i,0);
+            }
+            if(!toml_set_value(note,*now_table,&segs,value)){
+                *note=(confc_comment_t){0};
+            }
         }
     }
 
     *i+=strcspn(file+*i,"\n");
+    confc_clear_comment(note);
     toml_free_segments(&segs);
 }
 
 toml_t toml_load_from_memory(const char *file){
-    toml_t ret={NULL};
+    toml_t ret={0};
     if(file==NULL){
         return ret;
     }
@@ -3449,15 +3803,27 @@ toml_t toml_load_from_memory(const char *file){
     }
     confc_table_t *now_table=(confc_table_t *)root;
     int now_detached=0;
-    size_t i=0;
+    confc_comment_t pending={0};
+    size_t i=confc_read_header(file,&ret.comment.before,0);
     while(file[i]!='\0'){
+        i+=strspn(file+i," \t\r\n");
+        if(!file[i]){
+            break;
+        }
         size_t before=i;
-        toml_parse_per_pair((confc_table_t *)root,&now_table,&now_detached,file,&i);
+        if(file[i]=='#'){
+            confc_save_comment(&pending.before,file+i,1);
+            i+=strcspn(file+i,"\n");
+            continue;
+        }
+        toml_parse_per_pair(&pending,(confc_table_t *)root,&now_table,&now_detached,file,&i);
         if(i==before){
             i++;   /* 保证一定前进，避免死循环 */
         }
     }
 
+    ret.comment.tp=CONFC_COMMENT;
+    ret.comment.eol=pending.before;
     /* 收尾：释放最后一个脱离树的临时表（如果有） */
     if(now_detached){
         confc_free_value((confc_type_t *)now_table);
@@ -3534,13 +3900,25 @@ static int yaml_peek_line(const char *file,size_t *i,size_t *pos,int *indent){
 #undef i
 }
 
+/* 只收集已确认跳过的行，前瞻可能被外层重复使用。 */
+static void yaml_comments_between(char **dst,const char *file,size_t start,size_t end){
+    while(start<end&&file[start]){
+        start+=strspn(file+start," \t\r\n");
+        if(start>=end||file[start]!='#'){
+            break;
+        }
+        confc_save_comment(dst,file+start,1);
+        start+=strcspn(file+start,"\n");
+    }
+}
+
 static int yaml_at_eol(const char *file,size_t pos){
     char c=file[pos];
     return c=='\0'||c=='\r'||c=='\n'||c=='#';
 }
 
 /* 跳过行尾空白、注释和换行；块标量之后已经在下一行行首时不做任何事 */
-static void yaml_finish_line(const char *file,size_t *i){
+static void yaml_finish_line(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     if(i>0&&file[i-1]=='\n'){
@@ -3550,6 +3928,7 @@ static void yaml_finish_line(const char *file,size_t *i){
         i++;
     }
     if(file[i]=='#'){
+        confc_save_comment(&note->eol,file+i,0);
         while(file[i]!='\0'&&file[i]!='\n'){
             i++;
         }
@@ -3632,7 +4011,7 @@ static int yaml_is_key_at(const char *file,size_t pos){
         file[j+1]=='\n'||file[j+1]=='\r');
 }
 
-static void yaml_skip_flow_space(const char *file,size_t *i){
+static void yaml_skip_flow_space(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     for(;;){
@@ -3642,6 +4021,7 @@ static void yaml_skip_flow_space(const char *file,size_t *i){
             continue;
         }
         if(c=='#'){
+            confc_save_comment(&note->before,file+i,1);
             while(file[i]!='\0'&&file[i]!='\n'){
                 i++;
             }
@@ -3896,7 +4276,7 @@ static int yaml_peek_continuation(const char *file,size_t *i,size_t *pos,int *in
 #undef i
 }
 
-static confc_type_t *yaml_parse_plain(const char *file,size_t *i,int parent_indent){
+static confc_type_t *yaml_parse_plain(confc_comment_t *note,const char *file,size_t *i,int parent_indent){
 #define i (*i)
 
     da_str text;
@@ -3928,6 +4308,7 @@ static confc_type_t *yaml_parse_plain(const char *file,size_t *i,int parent_inde
         }else{
             failed|=da_add(sizeof(char),&text," ");
         }
+        yaml_comments_between(&note->before,file,i,pos);
         i=pos;
     }
 
@@ -4122,16 +4503,16 @@ static char *yaml_parse_flow_plain_text(const char *file,size_t *i,int key_mode)
 #undef i
 }
 
-static confc_type_t *yaml_parse_flow_value(const char *file,size_t *i){
+static confc_type_t *yaml_parse_flow_value(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
-    yaml_skip_flow_space(file,&i);
+    yaml_skip_flow_space(note,file,&i);
     char c=file[i];
     if(c=='['){
-        return yaml_parse_flow_seq(file,&i);
+        return yaml_parse_flow_seq(note,file,&i);
     }
     if(c=='{'){
-        return yaml_parse_flow_map(file,&i);
+        return yaml_parse_flow_map(note,file,&i);
     }
     if(c=='\''||c=='\"'){
         return yaml_parse_quoted(file,&i);
@@ -4148,18 +4529,19 @@ static confc_type_t *yaml_parse_flow_value(const char *file,size_t *i){
 #undef i
 }
 
-static confc_type_t *yaml_parse_flow_seq(const char *file,size_t *i){
+static confc_type_t *yaml_parse_flow_seq(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     confc_array_t *seq;
     CONFC_MALLOC(seq,sizeof(confc_array_t),return NULL);
     seq->tp=CONFC_ARRAY;
     seq->items=NULL;
+    seq->comments=NULL;
     seq->size=0;
 
     i++;   /* '[' */
     for(;;){
-        yaml_skip_flow_space(file,&i);
+        yaml_skip_flow_space(note,file,&i);
         char c=file[i];
         if(c==']'){
             i++;
@@ -4173,12 +4555,12 @@ static confc_type_t *yaml_parse_flow_seq(const char *file,size_t *i){
             continue;
         }
 
-        confc_type_t *item=yaml_parse_flow_value(file,&i);
+        confc_type_t *item=yaml_parse_flow_value(note,file,&i);
         if(confc_array_append(seq,item)!=0){
             confc_free_value(item);
         }
 
-        yaml_skip_flow_space(file,&i);
+        yaml_skip_flow_space(note,file,&i);
         c=file[i];
         if(c==','){
             i++;
@@ -4198,7 +4580,7 @@ static confc_type_t *yaml_parse_flow_seq(const char *file,size_t *i){
 #undef i
 }
 
-static confc_type_t *yaml_parse_flow_map(const char *file,size_t *i){
+static confc_type_t *yaml_parse_flow_map(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     confc_table_t *mapping;
@@ -4209,7 +4591,7 @@ static confc_type_t *yaml_parse_flow_map(const char *file,size_t *i){
 
     i++;   /* '{' */
     for(;;){
-        yaml_skip_flow_space(file,&i);
+        yaml_skip_flow_space(note,file,&i);
         char c=file[i];
         if(c=='}'){
             i++;
@@ -4241,21 +4623,21 @@ static confc_type_t *yaml_parse_flow_map(const char *file,size_t *i){
             }
         }
 
-        yaml_skip_flow_space(file,&i);
+        yaml_skip_flow_space(note,file,&i);
         confc_type_t *item=NULL;
         if(file[i]==':'){
             i++;
-            yaml_skip_flow_space(file,&i);
+            yaml_skip_flow_space(note,file,&i);
             char c2=file[i];
             if(c2!=','&&c2!='}'&&c2!='\0'){
-                item=yaml_parse_flow_value(file,&i);
+                item=yaml_parse_flow_value(note,file,&i);
             }
         }
         /* {a} / {a: }：没有值，item 保持 NULL，add_pair 会补一个空值节点 */
         confc_add_pair(mapping,key,item);
         free(key);
 
-        yaml_skip_flow_space(file,&i);
+        yaml_skip_flow_space(note,file,&i);
         c=file[i];
         if(c==','){
             i++;
@@ -4330,7 +4712,7 @@ static char *yaml_parse_key(const char *file,size_t *i){
 #undef i
 }
 
-static confc_type_t *yaml_parse_value_block(const char *file,size_t *i,int parent_indent,int allow_same_indent_seq){
+static confc_type_t *yaml_parse_value_block(const char *file,size_t *i,int parent_indent,int allow_same_indent_seq,confc_comment_t *parent){
 #define i (*i)
 
     size_t pos;
@@ -4338,21 +4720,29 @@ static confc_type_t *yaml_parse_value_block(const char *file,size_t *i,int paren
     if(!yaml_peek_line(file,&i,&pos,&ind)){
         return NULL;
     }
-    if(ind>parent_indent){
-        i=pos;
-        return yaml_parse_block(file,&i,ind,parent_indent);
+    /* 映射允许同缩进序列，序列项本身不允许。 */
+    if(ind<parent_indent||(ind==parent_indent&&
+        (!allow_same_indent_seq||!yaml_is_seq_entry(file,pos)))){
+        return NULL;
     }
-    /* 映射的值可以写成和键同缩进的序列（key:\n- a），序列项不行 */
-    if(allow_same_indent_seq&&ind==parent_indent&&yaml_is_seq_entry(file,pos)){
-        i=pos;
-        return yaml_parse_sequence(file,&i,ind);
+    confc_comment_t first={0};
+    yaml_comments_between(&first.before,file,i,pos);
+    i=pos;
+    confc_type_t *value=yaml_parse_block(&first,file,&i,ind,parent_indent);
+    /* 标量前没有子键，注释仍归父键。 */
+    if(first.before){
+        confc_append_lines(&parent->before,first.before);
     }
-    return NULL;
+    if(first.eol){
+        confc_save_comment(&parent->eol,first.eol,0);
+    }
+    confc_clear_comment(&first);
+    return value;
 
 #undef i
 }
 
-static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent){
+static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent,confc_comment_t *first){
 #define i (*i)
 
     confc_table_t *mapping;
@@ -4361,7 +4751,13 @@ static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent){
     mapping->pairs=NULL;
     mapping->size=0;
 
+    confc_comment_t pending={0};
+    if(first){
+        pending.before=first->before;
+        first->before=NULL;
+    }
     for(;;){
+        confc_comment_t *note=&pending;
         char *key=yaml_parse_key(file,&i);
         if(key==NULL){
             break;
@@ -4369,15 +4765,18 @@ static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent){
 
         confc_type_t *child=NULL;
         if(yaml_at_eol(file,i)){
-            yaml_finish_line(file,&i);
-            child=yaml_parse_value_block(file,&i,indent,1);
+            yaml_finish_line(note,file,&i);
+            child=yaml_parse_value_block(file,&i,indent,1,note);
         }else{
-            child=yaml_parse_node(file,&i,yaml_column(file,i),indent);
-            yaml_finish_line(file,&i);
+            child=yaml_parse_node(note,file,&i,yaml_column(file,i),indent);
+            yaml_finish_line(note,file,&i);
         }
-        confc_add_pair(mapping,key,child);
+        if(confc_insert_pair(mapping,key,child,note)){
+            confc_clear_comment(note);
+        }
         free(key);
 
+        pending=(confc_comment_t){0};
         size_t pos;
         int ind;
         if(!yaml_peek_line(file,&i,&pos,&ind)||ind!=indent){
@@ -4386,23 +4785,32 @@ static confc_type_t *yaml_parse_mapping(const char *file,size_t *i,int indent){
         if(yaml_is_seq_entry(file,pos)||!yaml_is_key_at(file,pos)){
             break;
         }
+        yaml_comments_between(&pending.before,file,i,pos);
         i=pos;
     }
+    confc_clear_comment(&pending);
     return (confc_type_t *)mapping;
 
 #undef i
 }
 
-static confc_type_t *yaml_parse_sequence(const char *file,size_t *i,int indent){
+static confc_type_t *yaml_parse_sequence(const char *file,size_t *i,int indent,confc_comment_t *first){
 #define i (*i)
 
     confc_array_t *seq;
     CONFC_MALLOC(seq,sizeof(confc_array_t),return NULL);
     seq->tp=CONFC_ARRAY;
     seq->items=NULL;
+    seq->comments=NULL;
     seq->size=0;
 
+    confc_comment_t pending={0};
+    if(first){
+        pending.before=first->before;
+        first->before=NULL;
+    }
     for(;;){
+        confc_comment_t *note=&pending;
         i++;   /* '-' */
         while(yaml_is_space(file[i])){
             i++;
@@ -4410,30 +4818,34 @@ static confc_type_t *yaml_parse_sequence(const char *file,size_t *i,int indent){
 
         confc_type_t *child=NULL;
         if(yaml_at_eol(file,i)){
-            yaml_finish_line(file,&i);
-            child=yaml_parse_value_block(file,&i,indent,0);
+            yaml_finish_line(note,file,&i);
+            child=yaml_parse_value_block(file,&i,indent,0,note);
         }else{
-            child=yaml_parse_node(file,&i,yaml_column(file,i),indent);
-            yaml_finish_line(file,&i);
+            child=yaml_parse_node(note,file,&i,yaml_column(file,i),indent);
+            yaml_finish_line(note,file,&i);
         }
-        if(confc_array_append(seq,child)!=0){
+        if(confc_append_commented(seq,child,note)!=0){
+            confc_clear_comment(note);
             confc_free_value(child);
         }
 
+        pending=(confc_comment_t){0};
         size_t pos;
         int ind;
         if(!yaml_peek_line(file,&i,&pos,&ind)||ind!=indent||!yaml_is_seq_entry(file,pos)){
             break;
         }
+        yaml_comments_between(&pending.before,file,i,pos);
         i=pos;
     }
+    confc_clear_comment(&pending);
     return (confc_type_t *)seq;
 
 #undef i
 }
 
 /* 块标量 | 与 >：缩进指示符、chomping（- 去掉尾部换行，+ 保留） */
-static confc_type_t *yaml_parse_block_scalar(const char *file,size_t *i,int parent_indent){
+static confc_type_t *yaml_parse_block_scalar(confc_comment_t *note,const char *file,size_t *i,int parent_indent){
 #define i (*i)
 
     char style=file[i];
@@ -4453,6 +4865,7 @@ static confc_type_t *yaml_parse_block_scalar(const char *file,size_t *i,int pare
             explicit_indent=c-'0';
             i++;
         }else if(c=='#'){
+            confc_save_comment(&note->eol,file+i,0);
             while(file[i]!='\0'&&file[i]!='\n'){
                 i++;
             }
@@ -4461,7 +4874,7 @@ static confc_type_t *yaml_parse_block_scalar(const char *file,size_t *i,int pare
             i++;
         }
     }
-    yaml_finish_line(file,&i);
+    yaml_finish_line(note,file,&i);
 
     size_t content_indent=0;
     if(explicit_indent>0){
@@ -4614,48 +5027,48 @@ static confc_type_t *yaml_parse_block_scalar(const char *file,size_t *i,int pare
 #undef i
 }
 
-static confc_type_t *yaml_parse_node(const char *file,size_t *i,int col,int parent_indent){
+static confc_type_t *yaml_parse_node(confc_comment_t *note,const char *file,size_t *i,int col,int parent_indent){
 #define i (*i)
 
     char c=file[i];
     if(c=='['){
-        return yaml_parse_flow_seq(file,&i);
+        return yaml_parse_flow_seq(note,file,&i);
     }
     if(c=='{'){
-        return yaml_parse_flow_map(file,&i);
+        return yaml_parse_flow_map(note,file,&i);
     }
     if(c=='\''||c=='\"'){
         return yaml_parse_quoted(file,&i);
     }
     if(c=='|'||c=='>'){
-        return yaml_parse_block_scalar(file,&i,parent_indent);
+        return yaml_parse_block_scalar(note,file,&i,parent_indent);
     }
     if(yaml_is_seq_entry(file,i)){
-        return yaml_parse_sequence(file,&i,col);
+        return yaml_parse_sequence(file,&i,col,NULL);
     }
     if(yaml_is_key_at(file,i)){
-        return yaml_parse_mapping(file,&i,col);
+        return yaml_parse_mapping(file,&i,col,NULL);
     }
-    return yaml_parse_plain(file,&i,parent_indent);
+    return yaml_parse_plain(note,file,&i,parent_indent);
 
 #undef i
 }
 
-static confc_type_t *yaml_parse_block(const char *file,size_t *i,int indent,int parent_indent){
+static confc_type_t *yaml_parse_block(confc_comment_t *note,const char *file,size_t *i,int indent,int parent_indent){
 #define i (*i)
 
     if(yaml_is_seq_entry(file,i)){
-        return yaml_parse_sequence(file,&i,indent);
+        return yaml_parse_sequence(file,&i,indent,note);
     }
     if(yaml_is_key_at(file,i)){
-        return yaml_parse_mapping(file,&i,indent);
+        return yaml_parse_mapping(file,&i,indent,note);
     }
-    return yaml_parse_node(file,&i,indent,parent_indent);
+    return yaml_parse_node(note,file,&i,indent,parent_indent);
 
 #undef i
 }
 
-static confc_type_t *yaml_parse_document(const char *file,size_t *i){
+static confc_type_t *yaml_parse_document(confc_comment_t *note,const char *file,size_t *i){
 #define i (*i)
 
     size_t pos;
@@ -4664,8 +5077,11 @@ static confc_type_t *yaml_parse_document(const char *file,size_t *i){
     /* 跳过 %YAML 之类的指令行 */
     for(;;){
         if(!yaml_peek_line(file,&i,&pos,&ind)){
+            yaml_comments_between(&note->before,file,i,strlen(file));
             return NULL;
         }
+        yaml_comments_between(&note->before,file,i,pos);
+        i=pos;
         if(file[pos]!='%'){
             break;
         }
@@ -4686,10 +5102,17 @@ static confc_type_t *yaml_parse_document(const char *file,size_t *i){
             i++;
         }
         if(yaml_at_eol(file,i)){
-            yaml_finish_line(file,&i);
+            yaml_finish_line(note,file,&i);
+            if(note->eol){
+                confc_save_comment(&note->before,note->eol,1);
+                free(note->eol);
+                note->eol=NULL;
+            }
             if(!yaml_peek_line(file,&i,&pos,&ind)){
+                yaml_comments_between(&note->before,file,i,strlen(file));
                 return NULL;
             }
+            yaml_comments_between(&note->before,file,i,pos);
             i=pos;
         }
     }
@@ -4699,7 +5122,20 @@ static confc_type_t *yaml_parse_document(const char *file,size_t *i){
         return NULL;   /* 只有文档结束标记 */
     }
 
-    confc_type_t *root=yaml_parse_block(file,&i,yaml_column(file,i),-1);
+    confc_type_t *root=yaml_parse_block(note,file,&i,yaml_column(file,i),-1);
+
+    yaml_finish_line(note,file,&i);
+    if(note->eol){
+        confc_save_comment(&note->before,note->eol,1);
+        free(note->eol);
+        note->eol=NULL;
+    }
+    yaml_comments_between(&note->eol,file,i,strlen(file));
+    if(yaml_peek_line(file,&i,&pos,&ind)&&ind==0&&strncmp(file+pos,"...",3)==0&&
+        (yaml_at_eol(file,pos+3)||yaml_is_space(file[pos+3]))){
+        i=pos+3;
+        yaml_comments_between(&note->eol,file,i,strlen(file));
+    }
 
     /* 多文档：只保留第一个，后面的内容忽略 */
     if(yaml_peek_line(file,&i,&pos,&ind)&&ind==0&&file[pos]=='-'&&file[pos+1]=='-'&&file[pos+2]=='-'){
@@ -4711,7 +5147,7 @@ static confc_type_t *yaml_parse_document(const char *file,size_t *i){
 }
 
 yaml_t yaml_load(const char *filename){
-    yaml_t ret={NULL};
+    yaml_t ret={0};
     char *mem=confc_read_file(filename,"yaml_load");
     if(mem==NULL){
         return ret;
@@ -4722,12 +5158,17 @@ yaml_t yaml_load(const char *filename){
 }
 
 yaml_t yaml_load_from_memory(const char *file){
-    yaml_t ret={NULL};
+    yaml_t ret={0};
     if(file==NULL){
         return ret;
     }
-    size_t i=0;
-    ret.root=yaml_parse_document(file,&i);
+    size_t i=confc_read_header(file,&ret.comment.before,0);
+    confc_comment_t note={0};
+    ret.root=yaml_parse_document(&note,file,&i);
+    ret.comment.tp=CONFC_COMMENT;
+    confc_append_lines(&ret.comment.eol,note.before);
+    confc_append_lines(&ret.comment.eol,note.eol);
+    confc_clear_comment(&note);
     return ret;
 }
 
@@ -5296,7 +5737,7 @@ static confc_type_t *json_parse_document(const char *file,size_t *i){
 }
 
 json_t json_load(const char *filename){
-    json_t ret={NULL};
+    json_t ret={0};
     char *mem=confc_read_file(filename,"json_load");
     if(mem==NULL){
         return ret;
@@ -5307,7 +5748,7 @@ json_t json_load(const char *filename){
 }
 
 json_t json_load_from_memory(const char *file){
-    json_t ret={NULL};
+    json_t ret={0};
     if(file==NULL){
         return ret;
     }
@@ -5326,6 +5767,7 @@ char *json_write_to_memory(confc_t *doc){
 
 /* ---------- 写出 TOML / YAML / JSON ---------- */
 static void confc_out_char(confc_out_t *out,int c){
+    out->at_start=0;
     if(out->fp!=NULL){
         fputc(c,out->fp);
         return;
@@ -5335,6 +5777,7 @@ static void confc_out_char(confc_out_t *out,int c){
 }
 
 static void confc_out_str(confc_out_t *out,const char *s){
+    out->at_start=0;
     if(out->fp!=NULL){
         fputs(s,out->fp);
         return;
@@ -5343,6 +5786,7 @@ static void confc_out_str(confc_out_t *out,const char *s){
 }
 
 static void confc_out_write(confc_out_t *out,const char *s,size_t n){
+    out->at_start=0;
     if(out->fp!=NULL){
         fwrite(s,1,n,out->fp);
         return;
@@ -5472,7 +5916,7 @@ static void confc_toml_key(confc_out_t *out,const char *key){
 
 /* 表头路径：不带结尾 '\0'，输出时按长度写，回退上一层只要把 size 改回去 */
 static int confc_toml_path(da_str *path,const char *key){
-    confc_out_t out={NULL,path,0};
+    confc_out_t out={NULL,path,0,0};
     if(path->size>0){
         confc_out_char(&out,'.');
     }
@@ -5480,18 +5924,61 @@ static int confc_toml_path(da_str *path,const char *key){
     return out.failed;
 }
 
-static void confc_toml_header(confc_out_t *out,da_str *path,int aot){
+/* INI 还接受分号开头的整行注释，转换到 TOML/YAML 时统一用 #。 */
+static void confc_comment_lines(confc_out_t *out,const char *text,int indent){
+    if(out->at_start&&text&&*text){
+        confc_out_char(out,'\n');
+    }
+    while(text&&*text){
+        size_t len=strcspn(text,"\n");
+        for(int i=0;i<indent;i++){
+            confc_out_char(out,' ');
+        }
+        confc_out_char(out,'#');
+        if(len){
+            size_t skip=*text=='#'||*text==';';
+            confc_out_write(out,text+skip,len-skip);
+        }
+        confc_out_char(out,'\n');
+        text+=len;
+        if(*text){
+            text++;
+        }
+    }
+}
+
+static void confc_comment_end(confc_out_t *out,const char *text){
+    if(text&&*text){
+        confc_out_str(out," #");
+        size_t skip=*text=='#'||*text==';';
+        confc_out_str(out,text+skip);
+    }
+    confc_out_char(out,'\n');
+}
+
+/* 只有注释的键也允许先插入。同名值存在时由值的写出路径处理。 */
+static void confc_write_unpaired(confc_out_t *out,confc_table_t *t,size_t i,int indent){
+    if(i+1<t->size&&!strcmp(t->pairs[i].key,t->pairs[i+1].key)){
+        return;
+    }
+    confc_comment_t *note=(confc_comment_t *)t->pairs[i].value;
+    confc_comment_lines(out,note->before,indent);
+    confc_comment_lines(out,note->eol,indent);
+}
+
+static void confc_toml_header(confc_out_t *out,da_str *path,int aot,const confc_comment_t *note){
     const char *text=path->size>0?path->arr:"";
     confc_out_char(out,'\n');
+    confc_comment_lines(out,note?note->before:NULL,0);
     confc_out_str(out,aot?"[[":"[");
     confc_out_write(out,text,path->size);
     confc_out_str(out,aot?"]]":"]");
-    confc_out_char(out,'\n');
+    confc_comment_end(out,note?note->eol:NULL);
 }
 
 /* TOML 没有 null，其余类型都写得出来 */
 static int confc_toml_ok(confc_type_t *v){
-    if(v==NULL){
+    if(v==NULL||*v==CONFC_COMMENT){
         return 0;
     }
     if(*v==CONFC_NULL){
@@ -5592,8 +6079,34 @@ static void confc_toml_aot(confc_out_t *out,confc_array_t *arr,da_str *path){
             confc_log_err("confc_write_toml: array-of-tables element is not a table, skipped\n");
             continue;
         }
-        confc_toml_header(out,path,1);
+        confc_toml_header(out,path,1,arr->comments?&arr->comments[k]:NULL);
         confc_toml_table(out,(confc_table_t *)item,path);
+    }
+}
+
+/* TOML 内联表不能直接写注释，数组内的注释集中放在数组键之前。 */
+static void confc_toml_comments(confc_out_t *out,confc_type_t *v){
+    if(!v){
+        return;
+    }
+    if(*v==CONFC_COMMENT){
+        confc_comment_t *note=(confc_comment_t *)v;
+        confc_comment_lines(out,note->before,0);
+        confc_comment_lines(out,note->eol,0);
+    }else if(*v==CONFC_ARRAY){
+        confc_array_t *arr=(confc_array_t *)v;
+        for(size_t i=0;i<arr->size;i++){
+            if(arr->comments){
+                confc_comment_lines(out,arr->comments[i].before,0);
+                confc_comment_lines(out,arr->comments[i].eol,0);
+            }
+            confc_toml_comments(out,arr->items[i]);
+        }
+    }else if(*v==CONFC_TABLE){
+        confc_table_t *table=(confc_table_t *)v;
+        for(size_t i=0;i<table->size;i++){
+            confc_toml_comments(out,table->pairs[i].value);
+        }
     }
 }
 
@@ -5605,13 +6118,20 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
         if(v==NULL||*v==CONFC_TABLE||*v==CONFC_ARRAY_OF_TABLES){
             continue;
         }
+        if(v&&*v==CONFC_COMMENT){
+            confc_write_unpaired(out,t,i,0);
+            continue;
+        }
         if(!confc_toml_ok(v)){
             continue;
         }
+        confc_comment_t *note=confc_pair_comment(t,&t->pairs[i]);
+        confc_comment_lines(out,note?note->before:NULL,0);
+        confc_toml_comments(out,v);
         confc_toml_key(out,t->pairs[i].key);
         confc_out_str(out," = ");
         confc_toml_value(out,v);
-        confc_out_char(out,'\n');
+        confc_comment_end(out,note?note->eol:NULL);
     }
     for(size_t i=0;i<t->size;i++){
         confc_type_t *v=t->pairs[i].value;
@@ -5622,7 +6142,7 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
         if(confc_toml_path(path,t->pairs[i].key)!=0){
             confc_log_err("confc_write_toml: out of memory building table path\n");
         }else if(*v==CONFC_TABLE){
-            confc_toml_header(out,path,0);
+            confc_toml_header(out,path,0,confc_pair_comment(t,&t->pairs[i]));
             confc_toml_table(out,(confc_table_t *)v,path);
         }else{
             confc_toml_aot(out,(confc_array_t *)v,path);
@@ -5631,7 +6151,29 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
     }
 }
 
+static int confc_write_only_comments(FILE *fp,confc_t *doc){
+    if(!fp||!doc||(doc->root&&*doc->root!=CONFC_COMMENT)){
+        return 0;
+    }
+    if(!doc->root&&!doc->comment.before&&!doc->comment.eol){
+        return 0;
+    }
+    confc_out_t out={fp,NULL,0,0};
+    confc_comment_lines(&out,doc->comment.before,0);
+    out.at_start=1;
+    if(doc->root){
+        confc_comment_t *note=(confc_comment_t *)doc->root;
+        confc_comment_lines(&out,note->before,0);
+        confc_comment_lines(&out,note->eol,0);
+    }
+    confc_comment_lines(&out,doc->comment.eol,0);
+    return 1;
+}
+
 void confc_write_toml(FILE *fp,confc_t *doc){
+    if(confc_write_only_comments(fp,doc)){
+        return;
+    }
     if(fp==NULL||doc==NULL||doc->root==NULL){
         confc_log_err("confc_write_toml: fp, doc or root is NULL\n");
         return;
@@ -5642,8 +6184,11 @@ void confc_write_toml(FILE *fp,confc_t *doc){
     }
     da_str path;
     da_init(&path);
-    confc_out_t out={fp,NULL,0};
+    confc_out_t out={fp,NULL,0,0};
+    confc_comment_lines(&out,doc->comment.before,0);
+    out.at_start=1;
     confc_toml_table(&out,(confc_table_t *)doc->root,&path);
+    confc_comment_lines(&out,doc->comment.eol,0);
     da_clear(&path);
 }
 
@@ -5655,7 +6200,7 @@ static void confc_yaml_indent(confc_out_t *out,int indent){
 
 /* 这套 YAML 表示里没有日期时间（解析时也不会产生），写不出去 */
 static int confc_yaml_ok(confc_type_t *v){
-    if(v==NULL){
+    if(v==NULL||*v==CONFC_COMMENT){
         return 0;
     }
     if(*v==CONFC_DATETIME){
@@ -5696,32 +6241,39 @@ static void confc_yaml_inline(confc_out_t *out,confc_type_t *v){
 }
 
 /* 接在 "key:" 后面：标量 / 空集合同行写，非空集合换行后缩进两格展开 */
-static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent){
+static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent,const char *end){
     int empty=(*v==CONFC_TABLE&&((confc_table_t *)v)->size==0)||
         ((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)v)->size==0);
     if(*v==CONFC_TABLE&&!empty){
-        confc_out_char(out,'\n');
+        confc_comment_end(out,end);
         confc_yaml_table(out,(confc_table_t *)v,indent+2);
     }else if((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&!empty){
-        confc_out_char(out,'\n');
+        confc_comment_end(out,end);
         confc_yaml_array(out,(confc_array_t *)v,indent+2);
     }else{
         confc_out_char(out,' ');
         confc_yaml_inline(out,v);
-        confc_out_char(out,'\n');
+        confc_comment_end(out,end);
     }
 }
 
 static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent){
     for(size_t i=0;i<t->size;i++){
         confc_type_t *v=t->pairs[i].value;
+        if(v&&*v==CONFC_COMMENT){
+            confc_write_unpaired(out,t,i,indent);
+            continue;
+        }
         if(!confc_yaml_ok(v)){
             continue;
         }
+        confc_comment_t *note=confc_pair_comment(t,&t->pairs[i]);
+        confc_comment_lines(out,note?note->before:NULL,indent);
+        const char *end=note?note->eol:NULL;
         confc_yaml_indent(out,indent);
         confc_write_string(out,t->pairs[i].key,strlen(t->pairs[i].key),CONFC_QUOTE_YAML);
         confc_out_char(out,':');
-        confc_yaml_value(out,v,indent);
+        confc_yaml_value(out,v,indent,end);
     }
 }
 
@@ -5731,22 +6283,20 @@ static void confc_yaml_array(confc_out_t *out,confc_array_t *arr,int indent){
         if(!confc_yaml_ok(v)){
             continue;
         }
-        confc_yaml_indent(out,indent);
-        int block=(*v==CONFC_TABLE&&((confc_table_t *)v)->size>0)||
-            ((*v==CONFC_ARRAY||*v==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)v)->size>0);
-        if(block){
-            /* '-' 单独一行、内容缩进两格，比 "- key: value" 的紧凑写法好生成 */
-            confc_out_char(out,'-');
-            confc_yaml_value(out,v,indent);
-        }else{
-            confc_out_str(out,"- ");
-            confc_yaml_inline(out,v);
-            confc_out_char(out,'\n');
+        confc_comment_t *note=arr->comments?&arr->comments[i]:NULL;
+        if(note){
+            confc_comment_lines(out,note->before,indent);
         }
+        confc_yaml_indent(out,indent);
+        confc_out_char(out,'-');
+        confc_yaml_value(out,v,indent,note?note->eol:NULL);
     }
 }
 
 void confc_write_yaml(FILE *fp,confc_t *doc){
+    if(confc_write_only_comments(fp,doc)){
+        return;
+    }
     if(fp==NULL||doc==NULL||doc->root==NULL){
         confc_log_err("confc_write_yaml: fp, doc or root is NULL\n");
         return;
@@ -5755,7 +6305,9 @@ void confc_write_yaml(FILE *fp,confc_t *doc){
     if(!confc_yaml_ok(root)){
         return;
     }
-    confc_out_t out={fp,NULL,0};
+    confc_out_t out={fp,NULL,0,0};
+    confc_comment_lines(&out,doc->comment.before,0);
+    out.at_start=1;
     if(*root==CONFC_TABLE&&((confc_table_t *)root)->size>0){
         confc_yaml_table(&out,(confc_table_t *)root,0);
     }else if((*root==CONFC_ARRAY||*root==CONFC_ARRAY_OF_TABLES)&&((confc_array_t *)root)->size>0){
@@ -5764,11 +6316,12 @@ void confc_write_yaml(FILE *fp,confc_t *doc){
         confc_yaml_inline(&out,root);
         confc_out_char(&out,'\n');
     }
+    confc_comment_lines(&out,doc->comment.eol,0);
 }
 
 /* JSON 没有日期时间，也写不了 inf / nan */
 static int confc_json_ok(confc_type_t *v){
-    if(v==NULL){
+    if(v==NULL||*v==CONFC_COMMENT){
         return 0;
     }
     if(*v==CONFC_DATETIME){
@@ -5858,7 +6411,7 @@ void confc_write_json(FILE *fp,confc_t *doc){
     if(!confc_json_ok(doc->root)){
         return;
     }
-    confc_out_t out={fp,NULL,0};
+    confc_out_t out={fp,NULL,0,0};
     confc_json_value(&out,doc->root);
     confc_out_char(&out,'\n');
 }
@@ -5874,7 +6427,7 @@ char *confc_write_json_to_memory(confc_t *doc){
     }
     da_str mem;
     da_init(&mem);
-    confc_out_t out={NULL,&mem,0};
+    confc_out_t out={NULL,&mem,0,0};
     confc_json_value(&out,doc->root);
     confc_out_char(&out,'\n');
     confc_out_char(&out,'\0');

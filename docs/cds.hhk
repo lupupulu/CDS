@@ -64,6 +64,10 @@
 <param name="Local" value="html/confc/confc_cache_t.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_comment_t">
+<param name="Local" value="html/confc/confc_comment_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_datetime_t">
 <param name="Local" value="html/confc/confc_datetime_t.html">
 </OBJECT>
@@ -98,6 +102,10 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_find">
 <param name="Local" value="html/confc/confc_find.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_find_comment">
+<param name="Local" value="html/confc/confc_find_comment.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_find_path">
@@ -156,6 +164,10 @@
 <param name="Local" value="html/confc/CONFC_POSIX_IO.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_set_comment">
+<param name="Local" value="html/confc/confc_set_comment.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_str_to_date">
 <param name="Local" value="html/confc/confc_str_to_date.html">
 </OBJECT>
@@ -182,6 +194,10 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_take_boolean">
 <param name="Local" value="html/confc/confc_take_boolean.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="confc_take_comment">
+<param name="Local" value="html/confc/confc_take_comment.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="confc_take_float">
@@ -356,6 +372,10 @@
 <param name="Local" value="html/confc/ini_find.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_find_comment">
+<param name="Local" value="html/confc/ini_find_comment.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="ini_find_with_cache">
 <param name="Local" value="html/confc/ini_find_with_cache.html">
 </OBJECT>
@@ -394,6 +414,10 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="ini_section_t">
 <param name="Local" value="html/confc/ini_section_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="ini_set_comment">
+<param name="Local" value="html/confc/ini_set_comment.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="ini_t">
@@ -776,6 +800,14 @@
 <param name="Local" value="html/confc/toml_cache_trim.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
+<param name="Name" value="TOML_COMMENT">
+<param name="Local" value="html/confc/TOML_COMMENT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="toml_comment_t">
+<param name="Local" value="html/confc/toml_comment_t.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
 <param name="Name" value="TOML_DATETIME">
 <param name="Local" value="html/confc/TOML_DATETIME.html">
 </OBJECT>
@@ -930,6 +962,14 @@
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="yaml_cache_trim">
 <param name="Local" value="html/confc/yaml_cache_trim.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="YAML_COMMENT">
+<param name="Local" value="html/confc/YAML_COMMENT.html">
+</OBJECT>
+<LI><OBJECT type="text/sitemap">
+<param name="Name" value="yaml_comment_t">
+<param name="Local" value="html/confc/yaml_comment_t.html">
 </OBJECT>
 <LI><OBJECT type="text/sitemap">
 <param name="Name" value="yaml_find_with_cache">
