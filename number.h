@@ -2,11 +2,13 @@
 #define NUMBER_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 
 /* 低字在前的补码，空数组表示零。num_set 写入单字位模式，_u 接受无符号值。
  * 除法向零截断，右移按符号扩展。除零或缩短补齐长度返回 1，分配失败返回 127。
- * 在一个翻译单元定义 NUMBER_IMPLEMENTATION。 */
+ * 在一个翻译单元定义 NUMBER_IMPLEMENTATION。若此前已定义 DARRAY_IMPLEMENTATION
+ * 并包含 darray.h，则复用其实现，否则使用内嵌的数组操作。 */
 typedef struct {
     unsigned long *arr;
     size_t size,real;
@@ -44,12 +46,86 @@ int num_or(num_t *a,const num_t *b);
 int num_not(num_t *a);
 int num_xor(num_t *a,const num_t *b);
 
+typedef struct{
+    uint64_t v[2];
+}num128_t;
+
+typedef struct{
+    uint64_t v[4];
+}num256_t;
+
+typedef struct{
+    uint64_t v[8];
+}num512_t;
+
+/* 固定宽度补码整数。加减乘按宽度取模，除法向零截断，右移按符号扩展。
+ * 位移位数为 0 时不变；不小于宽度时左移得 0，右移得全 0 或全 1。
+ * 除零返回 1 并保留被除数，其余运算返回 0。 */
+int num128_add(num128_t *a,const num128_t *b);
+int num128_sub(num128_t *a,const num128_t *b);
+int num128_mul(num128_t *a,const num128_t *b);
+int num128_div(num128_t *a,const num128_t *b);
+int num128_left(num128_t *a,size_t n);
+int num128_right(num128_t *a,size_t n);
+
+int num256_add(num256_t *a,const num256_t *b);
+int num256_sub(num256_t *a,const num256_t *b);
+int num256_mul(num256_t *a,const num256_t *b);
+int num256_div(num256_t *a,const num256_t *b);
+int num256_left(num256_t *a,size_t n);
+int num256_right(num256_t *a,size_t n);
+
+int num512_add(num512_t *a,const num512_t *b);
+int num512_sub(num512_t *a,const num512_t *b);
+int num512_mul(num512_t *a,const num512_t *b);
+int num512_div(num512_t *a,const num512_t *b);
+int num512_left(num512_t *a,size_t n);
+int num512_right(num512_t *a,size_t n);
+
+/* 通用宽度接口：数组低位在前，n 为 64 位字个数，取 1..NUM_FIXED_MAX_WORDS。
+ * 加减乘按 64*n 位取模，除法向零截断，右移按符号扩展；返回值约定同上面的
+ * num128_* 等固定宽度接口。num_fixed_mul 不分配内存，因此没有返回值。 */
+#define NUM_FIXED_MAX_WORDS 8
+int num_fixed_zero(const uint64_t *a,size_t n);
+int num_fixed_negative(const uint64_t *a,size_t n);
+void num_fixed_negate(uint64_t *a,size_t n);
+int num_fixed_add(uint64_t *a,const uint64_t *b,size_t n);
+int num_fixed_sub(uint64_t *a,const uint64_t *b,size_t n);
+void num_fixed_mul(uint64_t *a,const uint64_t *b,size_t n);
+int num_fixed_div(uint64_t *a,const uint64_t *b,size_t n);
+int num_fixed_left(uint64_t *a,size_t n,size_t shift);
+int num_fixed_right(uint64_t *a,size_t n,size_t shift);
+
+/* 低层辅助接口，调用者需满足各条注释中的前提。 */
+/* 64x64 位乘法，结果拆成 128 位的 lo 和 hi；lo、hi 不能为 NULL。 */
+void num_fixed_mul_word(uint64_t x,uint64_t y,uint64_t *lo,uint64_t *hi);
+/* 把 128 位乘积 (hi,lo) 加到 a[pos..]（pos<n），超出 n 字的部分丢弃。 */
+void num_fixed_add_product(uint64_t *a,size_t n,size_t pos,uint64_t lo,uint64_t hi);
+/* a 有 n+1 字，b 有 n 字；ge 返回 a>=b，sub_ext 在 a>=b 时做 a-=b。 */
+int num_fixed_ge(const uint64_t *a,const uint64_t *b,size_t n);
+void num_fixed_sub_ext(uint64_t *a,const uint64_t *b,size_t n);
+/* 整个 n 字数组左移一位，并把 bit（0 或 1）移入最低位。 */
+void num_fixed_shift_in(uint64_t *a,size_t n,uint64_t bit);
+/* 无符号 n 字除法，结果写入 q；q 需预先清零且不能与 x、y 重叠，y 不能为零。 */
+void num_fixed_udiv(uint64_t *q,const uint64_t *x,const uint64_t *y,size_t n);
+/* bits 必须在 1..63；scalar 版本不依赖 SIMD，bits 版本在 SSE2 下使用向量化。 */
+void num_fixed_left_bits_scalar(uint64_t *a,size_t n,unsigned bits);
+void num_fixed_right_bits_scalar(uint64_t *a,size_t n,unsigned bits);
+void num_fixed_left_bits(uint64_t *a,size_t n,unsigned bits);
+void num_fixed_right_bits(uint64_t *a,size_t n,unsigned bits);
+
 #ifdef NUMBER_IMPLEMENTATION
 
 #include <stdlib.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+
+/* SSE3/SSE4/AVX1 目标也会定义 __SSE2__。AVX1 没有 256 位整数
+ * 加减和移位，所以这些目标统一走 SSE2 的 128 位路径。 */
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 #ifdef NUMBER_DEBUG_OUTPUT
 #define num_log_err(...) fprintf(stderr,__VA_ARGS__)
@@ -59,6 +135,48 @@ int num_xor(num_t *a,const num_t *b);
 
 #define NUM_BITS (sizeof(unsigned long)*CHAR_BIT)
 #define NUM_SIGN (ULONG_MAX/2+1)
+
+#if defined(DARRAY_H)&&defined(DARRAY_IMPLEMENTATION)
+/* 使用通用数组头调用 da_*，避免旧版 darray 直接按另一种结构体访问 num_t。 */
+typedef da_generic_t num_da_t;
+#define NUM_DA_INIT da_init
+#define NUM_DA_RESIZE da_resize
+#define NUM_DA_CLEAR da_clear
+#else
+/* 使用私有名称，避免与其他单头文件的内嵌实现冲突。 */
+typedef num_t num_da_t;
+
+static inline int num_da_init(num_da_t *a){
+    *a=(num_da_t){0};
+    return 0;
+}
+
+static inline int num_da_clear(num_da_t *a){
+    free(a->arr);
+    return num_da_init(a);
+}
+
+static inline int num_da_resize(size_t tp_size,num_da_t *a,size_t size){
+    if(!size){
+        return num_da_clear(a);
+    }
+    void *p=realloc(a->arr,size*tp_size);
+    if(!p){
+        num_log_err("num_da_resize: realloc %zu bytes failed\n",size*tp_size);
+        return 127;
+    }
+    a->arr=p;
+    a->real=size;
+    if(a->size>size){
+        a->size=size;
+    }
+    return 0;
+}
+
+#define NUM_DA_INIT num_da_init
+#define NUM_DA_RESIZE num_da_resize
+#define NUM_DA_CLEAR num_da_clear
+#endif
 
 static unsigned long num_fill(const num_t *a){
     return a->size&&a->arr[a->size-1]>=NUM_SIGN?ULONG_MAX:0;
@@ -86,18 +204,21 @@ static int num_reserve(num_t *a,size_t n){
         num_log_err("num_reserve: capacity overflow\n");
         return 127;
     }
-    unsigned long *arr=realloc(a->arr,n*sizeof(unsigned long));
-    if(!arr){
+    num_da_t array;
+    memcpy(&array,a,sizeof(array));
+    int rc=NUM_DA_RESIZE(sizeof(unsigned long),&array,n);
+    if(rc){
         num_log_err("num_reserve: cannot allocate %zu words\n",n);
-        return 127;
+        return rc;
     }
-    a->arr=arr;
-    a->real=n;
+    memcpy(a,&array,sizeof(array));
     return 0;
 }
 
 void num_init(num_t *n){
-    *n=(num_t){0};
+    num_da_t array;
+    NUM_DA_INIT(&array);
+    memcpy(n,&array,sizeof(array));
 }
 
 void num_set(num_t *n,unsigned long num){
@@ -130,8 +251,10 @@ void num_copy(num_t *n,const num_t *src){
 }
 
 void num_clear(num_t *n){
-    free(n->arr);
-    num_init(n);
+    num_da_t array;
+    memcpy(&array,n,sizeof(array));
+    NUM_DA_CLEAR(&array);
+    memcpy(n,&array,sizeof(array));
 }
 
 int num_negative(num_t *a){
@@ -429,6 +552,364 @@ int num_div_u(num_t *a,unsigned long b){
     return num_unsigned(a,b,num_div);
 }
 
+int num_fixed_zero(const uint64_t *a,size_t n){
+    for(size_t i=0;i<n;i++){
+        if(a[i]){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int num_fixed_negative(const uint64_t *a,size_t n){
+    return (int)(a[n-1]>>63);
+}
+
+void num_fixed_negate(uint64_t *a,size_t n){
+    uint64_t carry=1;
+    for(size_t i=0;i<n;i++){
+        uint64_t x=~a[i];
+        uint64_t sum=x+carry;
+        carry=sum<x;
+        a[i]=sum;
+    }
+}
+
+/* 加减法只在宽度内进位/借位，超出部分自然丢弃。 */
+int num_fixed_add(uint64_t *a,const uint64_t *b,size_t n){
+    uint64_t carry=0;
+    for(size_t i=0;i<n;i++){
+        uint64_t x=a[i],y=b[i];
+        uint64_t sum=x+y;
+        uint64_t c=sum<x;
+        uint64_t sum2=sum+carry;
+        c+=sum2<sum;
+        a[i]=sum2;
+        carry=c;
+    }
+    return 0;
+}
+
+int num_fixed_sub(uint64_t *a,const uint64_t *b,size_t n){
+    uint64_t borrow=0;
+    for(size_t i=0;i<n;i++){
+        uint64_t x=a[i],y=b[i];
+        uint64_t diff=x-y;
+        uint64_t b1=x<y;
+        uint64_t diff2=diff-borrow;
+        uint64_t b2=diff<borrow;
+        a[i]=diff2;
+        borrow=b1+b2;
+    }
+    return 0;
+}
+
+void num_fixed_mul_word(uint64_t x,uint64_t y,uint64_t *lo,uint64_t *hi){
+    uint64_t x0=(uint32_t)x,x1=x>>32;
+    uint64_t y0=(uint32_t)y,y1=y>>32;
+    uint64_t p00=x0*y0;
+    uint64_t p01=x0*y1;
+    uint64_t p10=x1*y0;
+    uint64_t p11=x1*y1;
+    uint64_t mid=(p00>>32)+(uint32_t)p01+(uint32_t)p10;
+    *lo=(p00&0xffffffffU)|(mid<<32);
+    *hi=p11+(p01>>32)+(p10>>32)+(mid>>32);
+}
+
+void num_fixed_add_product(uint64_t *a,size_t n,size_t pos,uint64_t lo,uint64_t hi){
+    uint64_t sum=a[pos]+lo;
+    uint64_t carry=sum<a[pos];
+    a[pos]=sum;
+    pos++;
+    if(!hi&&!carry){
+        return;
+    }
+    while(pos<n){
+        uint64_t x=a[pos];
+        uint64_t add=hi+carry;
+        uint64_t c1=add<hi;
+        uint64_t sum2=x+add;
+        uint64_t c2=sum2<x;
+        a[pos]=sum2;
+        carry=c1+c2;
+        hi=0;
+        if(!carry){
+            break;
+        }
+        pos++;
+    }
+}
+
+void num_fixed_mul(uint64_t *a,const uint64_t *b,size_t n){
+    uint64_t x[NUM_FIXED_MAX_WORDS],y[NUM_FIXED_MAX_WORDS],out[NUM_FIXED_MAX_WORDS];
+    memcpy(x,a,n*sizeof(uint64_t));
+    memcpy(y,b,n*sizeof(uint64_t));
+    memset(out,0,n*sizeof(uint64_t));
+    for(size_t i=0;i<n;i++){
+        for(size_t j=0;i+j<n;j++){
+            uint64_t lo,hi;
+            num_fixed_mul_word(x[i],y[j],&lo,&hi);
+            num_fixed_add_product(out,n,i+j,lo,hi);
+        }
+    }
+    memcpy(a,out,n*sizeof(uint64_t));
+}
+
+/* rem 比除数多一字，比较和相减都按多出来的那一字处理。 */
+int num_fixed_ge(const uint64_t *a,const uint64_t *b,size_t n){
+    if(a[n]){
+        return 1;
+    }
+    for(size_t i=n;i-->0;){
+        if(a[i]!=b[i]){
+            return a[i]>b[i];
+        }
+    }
+    return 1;
+}
+
+void num_fixed_sub_ext(uint64_t *a,const uint64_t *b,size_t n){
+    uint64_t borrow=0;
+    for(size_t i=0;i<n;i++){
+        uint64_t x=a[i],y=b[i];
+        uint64_t diff=x-y;
+        uint64_t b1=x<y;
+        uint64_t diff2=diff-borrow;
+        uint64_t b2=diff<borrow;
+        a[i]=diff2;
+        borrow=b1+b2;
+    }
+    a[n]-=borrow;
+}
+
+void num_fixed_shift_in(uint64_t *a,size_t n,uint64_t bit){
+    for(size_t i=0;i<n;i++){
+        uint64_t carry=a[i]>>63;
+        a[i]=(a[i]<<1)|bit;
+        bit=carry;
+    }
+}
+
+void num_fixed_udiv(uint64_t *q,const uint64_t *x,const uint64_t *y,size_t n){
+    uint64_t rem[NUM_FIXED_MAX_WORDS+1];
+    memset(rem,0,(n+1)*sizeof(uint64_t));
+    for(size_t i=n*64;i-->0;){
+        num_fixed_shift_in(rem,n+1,(x[i/64]>>(i%64))&1);
+        if(num_fixed_ge(rem,y,n)){
+            num_fixed_sub_ext(rem,y,n);
+            q[i/64]|=UINT64_C(1)<<(i%64);
+        }
+    }
+}
+
+int num_fixed_div(uint64_t *a,const uint64_t *b,size_t n){
+    uint64_t x[NUM_FIXED_MAX_WORDS],y[NUM_FIXED_MAX_WORDS],q[NUM_FIXED_MAX_WORDS];
+    if(num_fixed_zero(b,n)){
+        num_log_err("num_fixed_div: division by zero\n");
+        return 1;
+    }
+    memcpy(x,a,n*sizeof(uint64_t));
+    memcpy(y,b,n*sizeof(uint64_t));
+    int negative=num_fixed_negative(x,n)!=num_fixed_negative(y,n);
+    if(num_fixed_negative(x,n)){
+        num_fixed_negate(x,n);
+    }
+    if(num_fixed_negative(y,n)){
+        num_fixed_negate(y,n);
+    }
+    memset(q,0,n*sizeof(uint64_t));
+    num_fixed_udiv(q,x,y,n);
+    if(negative){
+        num_fixed_negate(q,n);
+    }
+    memcpy(a,q,n*sizeof(uint64_t));
+    return 0;
+}
+
+void num_fixed_left_bits_scalar(uint64_t *a,size_t n,unsigned bits){
+    for(size_t i=n;i-->1;){
+        a[i]=(a[i]<<bits)|(a[i-1]>>(64-bits));
+    }
+    a[0]<<=bits;
+}
+
+void num_fixed_right_bits_scalar(uint64_t *a,size_t n,unsigned bits){
+    uint64_t fill=num_fixed_negative(a,n)?UINT64_MAX:0;
+    for(size_t i=0;i+1<n;i++){
+        a[i]=(a[i]>>bits)|(a[i+1]<<(64-bits));
+    }
+    a[n-1]=(a[n-1]>>bits)|(fill<<(64-bits));
+}
+
+void num_fixed_left_bits(uint64_t *a,size_t n,unsigned bits){
+#if defined(__SSE2__)
+    if((n&1)==0){
+        for(size_t i=n;i>0;i-=2){
+            size_t base=i-2;
+            __m128i v=_mm_loadu_si128((const __m128i *)(a+base));
+            __m128i prev=base?
+                _mm_loadu_si128((const __m128i *)(a+base-1)):
+                _mm_slli_si128(v,8);
+            __m128i hi=_mm_srli_epi64(prev,(int)(64-bits));
+            _mm_storeu_si128(
+                (__m128i *)(a+base),
+                _mm_or_si128(_mm_slli_epi64(v,(int)bits),hi)
+            );
+        }
+        return;
+    }
+#endif
+    num_fixed_left_bits_scalar(a,n,bits);
+}
+
+void num_fixed_right_bits(uint64_t *a,size_t n,unsigned bits){
+#if defined(__SSE2__)
+    if((n&1)==0){
+        uint64_t fill=num_fixed_negative(a,n)?UINT64_MAX:0;
+        __m128i fillv=fill?_mm_set1_epi32(-1):_mm_setzero_si128();
+        for(size_t base=0;base<n;base+=2){
+            __m128i v=_mm_loadu_si128((const __m128i *)(a+base));
+            __m128i next=base+2<n?
+                _mm_loadu_si128((const __m128i *)(a+base+2)):
+                fillv;
+            __m128i hi=_mm_slli_epi64(
+                _mm_unpacklo_epi64(_mm_srli_si128(v,8),next),
+                (int)(64-bits)
+            );
+            _mm_storeu_si128(
+                (__m128i *)(a+base),
+                _mm_or_si128(_mm_srli_epi64(v,(int)bits),hi)
+            );
+        }
+        return;
+    }
+#endif
+    num_fixed_right_bits_scalar(a,n,bits);
+}
+
+int num_fixed_left(uint64_t *a,size_t n,size_t shift){
+    size_t total=n*64;
+    if(!shift){
+        return 0;
+    }
+    if(shift>=total){
+        memset(a,0,n*sizeof(uint64_t));
+        return 0;
+    }
+    size_t words=shift/64;
+    unsigned bits=(unsigned)(shift%64);
+    if(words){
+        memmove(a+words,a,(n-words)*sizeof(uint64_t));
+        memset(a,0,words*sizeof(uint64_t));
+    }
+    if(bits){
+        num_fixed_left_bits(a,n,bits);
+    }
+    return 0;
+}
+
+int num_fixed_right(uint64_t *a,size_t n,size_t shift){
+    size_t total=n*64;
+    if(!shift){
+        return 0;
+    }
+    uint64_t fill=num_fixed_negative(a,n)?UINT64_MAX:0;
+    if(shift>=total){
+        memset(a,fill?0xff:0,n*sizeof(uint64_t));
+        return 0;
+    }
+    size_t words=shift/64;
+    unsigned bits=(unsigned)(shift%64);
+    if(words){
+        memmove(a,a+words,(n-words)*sizeof(uint64_t));
+        for(size_t i=n-words;i<n;i++){
+            a[i]=fill;
+        }
+    }
+    if(bits){
+        num_fixed_right_bits(a,n,bits);
+    }
+    return 0;
+}
+
+int num128_add(num128_t *a,const num128_t *b){
+    return num_fixed_add(a->v,b->v,2);
+}
+
+int num128_sub(num128_t *a,const num128_t *b){
+    return num_fixed_sub(a->v,b->v,2);
+}
+
+int num128_mul(num128_t *a,const num128_t *b){
+    num_fixed_mul(a->v,b->v,2);
+    return 0;
+}
+
+int num128_div(num128_t *a,const num128_t *b){
+    return num_fixed_div(a->v,b->v,2);
+}
+
+int num128_left(num128_t *a,size_t n){
+    return num_fixed_left(a->v,2,n);
+}
+
+int num128_right(num128_t *a,size_t n){
+    return num_fixed_right(a->v,2,n);
+}
+
+int num256_add(num256_t *a,const num256_t *b){
+    return num_fixed_add(a->v,b->v,4);
+}
+
+int num256_sub(num256_t *a,const num256_t *b){
+    return num_fixed_sub(a->v,b->v,4);
+}
+
+int num256_mul(num256_t *a,const num256_t *b){
+    num_fixed_mul(a->v,b->v,4);
+    return 0;
+}
+
+int num256_div(num256_t *a,const num256_t *b){
+    return num_fixed_div(a->v,b->v,4);
+}
+
+int num256_left(num256_t *a,size_t n){
+    return num_fixed_left(a->v,4,n);
+}
+
+int num256_right(num256_t *a,size_t n){
+    return num_fixed_right(a->v,4,n);
+}
+
+int num512_add(num512_t *a,const num512_t *b){
+    return num_fixed_add(a->v,b->v,8);
+}
+
+int num512_sub(num512_t *a,const num512_t *b){
+    return num_fixed_sub(a->v,b->v,8);
+}
+
+int num512_mul(num512_t *a,const num512_t *b){
+    num_fixed_mul(a->v,b->v,8);
+    return 0;
+}
+
+int num512_div(num512_t *a,const num512_t *b){
+    return num_fixed_div(a->v,b->v,8);
+}
+
+int num512_left(num512_t *a,size_t n){
+    return num_fixed_left(a->v,8,n);
+}
+
+int num512_right(num512_t *a,size_t n){
+    return num_fixed_right(a->v,8,n);
+}
+
+#undef NUM_DA_INIT
+#undef NUM_DA_RESIZE
+#undef NUM_DA_CLEAR
 #undef NUM_SIGN
 #undef NUM_BITS
 #undef num_log_err

@@ -40,6 +40,8 @@
 
 6. qjson.h：在可写缓冲区中原地解析 JSON
 
+7. number.h：多字补码整数 `num_t` 和固定宽度 `num128_t` / `num256_t` / `num512_t`
+
 ## qjson 原地解析
 
 单头文件用法如下。链接 libcds 时省略实现宏。
@@ -63,6 +65,16 @@ int main(void){
 - 在 qjson.h 前包含 rbtree.h 可用 `qjson_cache_t`。用 `qjson_init_cache(&cache,capacity,max_age)` 初始化，`qjson_find_with_cache(&doc,&cache,path)` 查找，`qjson_cache_trim(&cache)` 清理过期项。容量和期限为 0 表示不限。缓存复制查询路径并借用节点，每份文档单独使用，卸载前调用 `qjson_free_cache(&cache)`。
 - 在 confc.h 前包含 qjson.h 可用 `confc_from_qjson(&doc)` 深拷贝为独立的 `confc_t`。转换后键有序，重复键取最后一项。键含 NUL 或分配失败时返回空树。用 `confc_unload` 释放副本。
 
+## 固定宽度整数
+
+`number.h` 的 `num128_t` / `num256_t` / `num512_t` 分别保存 2 / 4 / 8 个 64 位字，`v[0]` 是最低字。在一个 `.c` 文件里定义 `NUMBER_IMPLEMENTATION` 后包含该头文件即可使用。
+
+- `num128_add` / `num128_sub` / `num128_mul` / `num128_div`、`num128_left` / `num128_right` 是 128 位的接口；把前缀换成 `num256_` / `num512_` 即对应 256 / 512 位。
+- 加减乘按位宽取模，除法向零截断，右移是算术右移。移位数不小于位宽时左移得 0，右移按符号补全 0 或 1。除零返回 1 并保留被除数，其余运算返回 0。
+- 通用宽度接口 `num_fixed_zero` / `num_fixed_negative` / `num_fixed_negate`、`num_fixed_add` / `num_fixed_sub` / `num_fixed_mul` / `num_fixed_div`、`num_fixed_left` / `num_fixed_right` 直接操作 `uint64_t` 数组，`n` 为 64 位字个数（1..`NUM_FIXED_MAX_WORDS`，最多 512 位）。`num_fixed_mul` 不分配内存，没有返回值。
+- 低层辅助接口也已公开：`num_fixed_mul_word`、`num_fixed_add_product`、`num_fixed_ge` / `num_fixed_sub_ext`、`num_fixed_shift_in`、`num_fixed_udiv`、`num_fixed_left_bits` / `num_fixed_right_bits` 及对应的 `_scalar` 版本。它们要满足头文件注释里的前提：`num_fixed_ge` 的 `a` 有 `n+1` 字、`num_fixed_udiv` 的 `q` 已清零且不能与输入重叠、`y` 非零、移位 `bits` 在 1..63 之间。
+- 编译目标支持 SSE2 时，移位使用 128 位 SSE2 向量化；SSE3 / SSE4 / AVX1 目标同样定义 `__SSE2__`，沿用该路径。加减乘除仍为标量实现：SSE2 与 AVX1 没有 64 位多字进位 / 乘除可用的宽整数 SIMD 指令，强行拆成向量反而会变慢。`-U__SSE2__` 或 `-mno-sse2` 可走纯标量路径。
+
 ## HTML 解析
 
 在一个 `.c` 文件中定义 `MARKUPLANG_IMPLEMENTATION` 后包含 `markuplang.h`，其他调用文件直接包含头文件。链接 libcds 时直接包含头文件即可。在线阅览可打开 [HTML 解析参考页](docs/html/markuplang.html)。
@@ -83,7 +95,7 @@ git clone https://github.com/lupupulu/CDS.git
 
 CDS可以选择编译成静态库、共享库或直接使用
 
-但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h）放到一个可以被识别的文件夹
+但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h number.h）放到一个可以被识别的文件夹
 
 *建议直接复制CDS文件夹到项目源码目录下，而如果需要全局的支持的话，对于linux，建议在/usr/local/include内创建CDS文件夹并复制头文件到其中，或者也可以复制到/usr/include，当然不建议用户那么做*
 
@@ -125,6 +137,9 @@ make clean    # 删除库文件、docs/ 和 build/
 
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
+
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"

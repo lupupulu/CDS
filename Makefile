@@ -45,6 +45,7 @@ endif
 CHMCMD_PATH := $(abspath $(CHMCMD_PATH))
 
 HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
+LIB_HEADERS := $(HEADERS) number.h
 DOC_DIR  := docs
 XML_DIR  := build/docgen/xml
 STAMP    := $(DOC_DIR)/.docs.stamp
@@ -64,7 +65,7 @@ static: $(LIB_A)
 
 shared: $(LIB_SO)
 
-$(LIB_OBJ): cds.c $(HEADERS) | build/obj
+$(LIB_OBJ): cds.c $(LIB_HEADERS) | build/obj
 	$(CC) $(CPPFLAGS) $(LIB_CFLAGS) -c $< -o $@
 
 build/obj:
