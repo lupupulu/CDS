@@ -44,13 +44,17 @@
 
 8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
-9. chttp.h：HTTP 请求和响应解析（定义 `CHTTP_IMPLEMENTATION` 启用实现）
-   - `chttp_parse_request(&out,request,len)` 按字节解析，要求请求行以 `HTTP/数字.数字` 结尾（各一位），各行用 CRLF 结束，头部以空行结束。字段值去掉两端空格和制表符。
-   - `chttp_parse_response(&out,response,len)` 解析 HTTP/1.x 响应，状态行格式为 `HTTP/1.1 200 OK`。状态码 `status_code` 范围为 100–599，原因短语 `reason_phrase` 可为空，状态码后的空格仍须保留。下述存储和返回约定适用于两个解析器。
+9. chttp.h：HTTP 请求和响应解析与生成（定义 `CHTTP_IMPLEMENTATION` 启用实现）
+   - `chttp_parse_message(&out,data,len)` 取代 `chttp_parse_request` 和 `chttp_parse_response`。调用前设 `out.response`，正数强制响应，负数强制请求，0 按开头是否为 `HTTP/` 自动判断。成功回填 1（响应）或 -1（请求），失败保留原值。复用时要重新自动判断，先设 `out.response=0`。
+   - 请求行以 `HTTP/数字.数字` 结尾（各一位），响应行如 `HTTP/1.1 200 OK`，仅支持 HTTP/1.x 响应，`status_code` 范围为 100–599，`reason_phrase` 可为空，状态码后的空格仍须保留。各行用 CRLF 结束，头部以空行结束。解析时去掉字段值两端的空格和制表符。
    - 自动分配时用 `chttp_t out={0};` 初始化。传入的 `header_count_real` 为 0 时按需分配，成功后回填容量。再次直接调用会复用这块固定容量的数组。用完调用 `free(out.headers)`，如需重新自动分配，释放后将 `out` 清零。
    - 预分配示例：`chttp_header_t buf[16]; chttp_t out={.headers=buf,.header_count_real=16};`。非零容量按元素计，解析器不会扩容或释放数组。成功返回 0，`header_count` 为实际字段数，字符串和正文借用输入缓冲区，按长度读取。
    - 容量不足、参数无效、首行或头部格式错误、头部不完整、分配失败时返回 1，清空解析结果，保留传入的固定数组指针和容量。数组内容可能已部分改写。可定义 `CHTTP_DEBUG_OUTPUT` 查看日志。
    - 调用者负责确定单条消息的边界。1xx、204、304 响应的 `body_len` 为 0。解析 HEAD 响应或成功的 CONNECT 响应时，传入的长度应止于头部空行。其余情况下空行后所有字节都计入正文，不校验 Content-Length，不解码分块传输。
+   - 生成时 `response` 正负含义同上，0 时按 `status_code` 非零判断为响应。填写版本号、请求方法和目标或状态码和原因短语，协议名固定输出 `HTTP`。字段按数组顺序写成 `名称: 值`，正文按 `body_len` 原样复制，1xx、204、304 不接受非空正文。不会自动添加 Content-Length。
+   - `char storage[1024]; chttp_str_t buf={storage,sizeof storage};` 初始化输出区，再调用 `chttp_generate_message(&buf,&msg)`。尽管切片的 `data` 类型为 `const char *`，输出区必须可写且与输入不重叠。成功返回 0，`buf.len` 回填不含末尾 NUL 的消息字节数。复用前需将 `buf.len` 恢复为容量。消息无效或空间不足返回 1，缓冲区和长度保持不变。
+   - 只测长时用 `chttp_str_t buf={0};` 调用同一接口，成功后所需容量为 `buf.len+1`。
+   - `chttp_str_t text=chttp_create_message(&msg);` 用 malloc 生成完整消息，失败返回 `{NULL,0}`。成功时 `text.len` 是可直接发送的字节数，包含正文中的 NUL，不含末尾 NUL。用完调用 `free((void *)text.data);`，解析得到的借用切片无需释放。
 
 ## qjson 原地解析
 

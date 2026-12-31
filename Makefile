@@ -45,7 +45,7 @@ endif
 CHMCMD_PATH := $(abspath $(CHMCMD_PATH))
 
 HEADERS  := confc.h darray.h input.h rbtree.h markuplang.h qjson.h
-LIB_HEADERS := $(HEADERS) number.h passwd.h
+LIB_HEADERS := $(HEADERS) number.h passwd.h chttp.h
 DOC_DIR  := docs
 XML_DIR  := build/docgen/xml
 STAMP    := $(DOC_DIR)/.docs.stamp
