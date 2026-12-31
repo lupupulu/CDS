@@ -44,6 +44,14 @@
 
 8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
+9. chttp.h：HTTP 请求和响应解析（定义 `CHTTP_IMPLEMENTATION` 启用实现）
+   - `chttp_parse_request(&out,request,len)` 按字节解析，要求请求行以 `HTTP/数字.数字` 结尾（各一位），各行用 CRLF 结束，头部以空行结束。字段值去掉两端空格和制表符。
+   - `chttp_parse_response(&out,response,len)` 解析 HTTP/1.x 响应，状态行格式为 `HTTP/1.1 200 OK`。状态码 `status_code` 范围为 100–599，原因短语 `reason_phrase` 可为空，状态码后的空格仍须保留。下述存储和返回约定适用于两个解析器。
+   - 自动分配时用 `chttp_t out={0};` 初始化。传入的 `header_count_real` 为 0 时按需分配，成功后回填容量。再次直接调用会复用这块固定容量的数组。用完调用 `free(out.headers)`，如需重新自动分配，释放后将 `out` 清零。
+   - 预分配示例：`chttp_header_t buf[16]; chttp_t out={.headers=buf,.header_count_real=16};`。非零容量按元素计，解析器不会扩容或释放数组。成功返回 0，`header_count` 为实际字段数，字符串和正文借用输入缓冲区，按长度读取。
+   - 容量不足、参数无效、首行或头部格式错误、头部不完整、分配失败时返回 1，清空解析结果，保留传入的固定数组指针和容量。数组内容可能已部分改写。可定义 `CHTTP_DEBUG_OUTPUT` 查看日志。
+   - 调用者负责确定单条消息的边界。1xx、204、304 响应的 `body_len` 为 0。解析 HEAD 响应或成功的 CONNECT 响应时，传入的长度应止于头部空行。其余情况下空行后所有字节都计入正文，不校验 Content-Length，不解码分块传输。
+
 ## qjson 原地解析
 
 单头文件用法如下。链接 libcds 时省略实现宏。

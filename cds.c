@@ -21,3 +21,6 @@
 
 #define INPUT_IMPLEMENTATION
 #include "input.h"
+
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"
