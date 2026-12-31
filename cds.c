@@ -13,5 +13,8 @@
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
 
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
+
 #define INPUT_IMPLEMENTATION
 #include "input.h"
