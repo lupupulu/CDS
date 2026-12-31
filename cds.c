@@ -16,5 +16,8 @@
 #define NUMBER_IMPLEMENTATION
 #include "number.h"
 
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+
 #define INPUT_IMPLEMENTATION
 #include "input.h"

@@ -9,6 +9,13 @@ struct{\
     size_t size,real;\
 }
 
+/* 动态数组头：darray_t(T) 与 da_generic_t 的字段布局一致，直接按通用头访问 */
+typedef struct {
+    void *arr;
+    size_t size;
+    size_t real;
+} da_generic_t;
+
 int da_init(void *array);
 int da_add(size_t tp_size,void *array,const void *buf);
 int da_add_range(size_t tp_size,void *array,const void *buf,size_t n);
@@ -33,13 +40,6 @@ int da_clear(void *array);
 #else
 #define da_log_err(...) ((void)0)
 #endif
-
-/* 动态数组头：darray_t(T) 与 da_generic_t 的字段布局一致，直接按通用头访问 */
-typedef struct {
-    void *arr;
-    size_t size;
-    size_t real;
-} da_generic_t;
 
 int da_init(void *array){
     memset(array,0,sizeof(da_generic_t));

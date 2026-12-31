@@ -7,8 +7,8 @@
 
 /* 低字在前的补码，空数组表示零。num_set 写入单字位模式，_u 接受无符号值。
  * 除法向零截断，右移按符号扩展。除零或缩短补齐长度返回 1，分配失败返回 127。
- * 在一个翻译单元定义 NUMBER_IMPLEMENTATION。若此前已定义 DARRAY_IMPLEMENTATION
- * 并包含 darray.h，则复用其实现，否则使用内嵌的数组操作。 */
+ * 在一个翻译单元定义 NUMBER_IMPLEMENTATION。与 darray.h 联用时先包含 darray.h，
+ * 并在一个 .c 文件中定义 DARRAY_IMPLEMENTATION。未包含时使用内嵌数组操作。 */
 typedef struct {
     unsigned long *arr;
     size_t size,real;
@@ -114,6 +114,41 @@ void num_fixed_right_bits_scalar(uint64_t *a,size_t n,unsigned bits);
 void num_fixed_left_bits(uint64_t *a,size_t n,unsigned bits);
 void num_fixed_right_bits(uint64_t *a,size_t n,unsigned bits);
 
+/* 固定宽度 Montgomery 运算，内部低字在前，对外为大端字节。 */
+typedef struct {
+    uint32_t d[128];
+}num_bn_t;
+
+typedef struct {
+    num_bn_t m,one,rr;
+    unsigned w;
+    uint32_t inv;
+}num_mod_t;
+
+/* 无符号大端读写最多 512 字节，写出低 n 字节。w 为低端 32 位字数，最多 128。
+ * sub 返回借位，select 在 bit 为 1 时将 b 的低 w 字复制到 a。 */
+num_bn_t num_bn_read_be(const unsigned char *p,size_t n);
+void num_bn_write_be(unsigned char *p,size_t n,const num_bn_t *x);
+uint32_t num_bn_sub(num_bn_t *r,const num_bn_t *a,const num_bn_t *b,unsigned w);
+unsigned num_bn_is_zero(const num_bn_t *a,unsigned w);
+void num_bn_select(num_bn_t *a,const num_bn_t *b,unsigned bit,unsigned w);
+
+/* 模数使用无前导零、值大于 1 的大端奇数。init 成功返回 0，非法返回 1。
+ * 其余操作要求已初始化的上下文。valid 检查 0<a<m。单次约减要求
+ * high*R+a<2m，high 为进位，R=2^(32*w)。加减乘操作数须已小于 m。 */
+void num_mod_reduce_once(const num_mod_t *f,num_bn_t *a,unsigned high);
+void num_mod_add(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b);
+void num_mod_sub(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b);
+int num_mod_init(num_mod_t *f,const unsigned char *m,size_t n);
+
+/* Montgomery 乘法得到 a*b/R mod m。与 rr 相乘进入 Montgomery 域，
+ * decode 退出。pow 在域内使用普通指数的低 bits 位，素数域求逆时零映射为零。 */
+void num_mont_mul(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b);
+void num_mont_decode(const num_mod_t *f,num_bn_t *a);
+void num_mont_pow(const num_mod_t *f,num_bn_t *a,const num_bn_t *e,unsigned bits);
+int num_mod_valid(const num_mod_t *f,const num_bn_t *a);
+void num_mont_inv_prime(const num_mod_t *f,num_bn_t *a);
+
 #ifdef NUMBER_IMPLEMENTATION
 
 #include <stdlib.h>
@@ -136,13 +171,7 @@ void num_fixed_right_bits(uint64_t *a,size_t n,unsigned bits);
 #define NUM_BITS (sizeof(unsigned long)*CHAR_BIT)
 #define NUM_SIGN (ULONG_MAX/2+1)
 
-#if defined(DARRAY_H)&&defined(DARRAY_IMPLEMENTATION)
-/* 使用通用数组头调用 da_*，避免旧版 darray 直接按另一种结构体访问 num_t。 */
-typedef da_generic_t num_da_t;
-#define NUM_DA_INIT da_init
-#define NUM_DA_RESIZE da_resize
-#define NUM_DA_CLEAR da_clear
-#else
+#ifndef DARRAY_H
 /* 使用私有名称，避免与其他单头文件的内嵌实现冲突。 */
 typedef num_t num_da_t;
 
@@ -173,9 +202,11 @@ static inline int num_da_resize(size_t tp_size,num_da_t *a,size_t size){
     return 0;
 }
 
-#define NUM_DA_INIT num_da_init
-#define NUM_DA_RESIZE num_da_resize
-#define NUM_DA_CLEAR num_da_clear
+#define da_init num_da_init
+#define da_resize num_da_resize
+#define da_clear num_da_clear
+#else
+typedef da_generic_t num_da_t;
 #endif
 
 static unsigned long num_fill(const num_t *a){
@@ -206,7 +237,7 @@ static int num_reserve(num_t *a,size_t n){
     }
     num_da_t array;
     memcpy(&array,a,sizeof(array));
-    int rc=NUM_DA_RESIZE(sizeof(unsigned long),&array,n);
+    int rc=da_resize(sizeof(unsigned long),&array,n);
     if(rc){
         num_log_err("num_reserve: cannot allocate %zu words\n",n);
         return rc;
@@ -217,7 +248,7 @@ static int num_reserve(num_t *a,size_t n){
 
 void num_init(num_t *n){
     num_da_t array;
-    NUM_DA_INIT(&array);
+    da_init(&array);
     memcpy(n,&array,sizeof(array));
 }
 
@@ -253,7 +284,7 @@ void num_copy(num_t *n,const num_t *src){
 void num_clear(num_t *n){
     num_da_t array;
     memcpy(&array,n,sizeof(array));
-    NUM_DA_CLEAR(&array);
+    da_clear(&array);
     memcpy(n,&array,sizeof(array));
 }
 
@@ -907,9 +938,182 @@ int num512_right(num512_t *a,size_t n){
     return num_fixed_right(a->v,8,n);
 }
 
-#undef NUM_DA_INIT
-#undef NUM_DA_RESIZE
-#undef NUM_DA_CLEAR
+num_bn_t num_bn_read_be(const unsigned char *p,size_t n){
+    num_bn_t x={{0}};
+    if(!p||n>sizeof x.d){
+        num_log_err("num_bn_read_be: invalid input\n");
+        return x;
+    }
+    for(unsigned i=0;i<n;i++){
+        x.d[i/4]|=(uint32_t)p[n-1-i]<<(8*(i%4));
+    }
+    return x;
+}
+
+void num_bn_write_be(unsigned char *p,size_t n,const num_bn_t *x){
+    if(!p||!x||n>sizeof x->d){
+        num_log_err("num_bn_write_be: invalid output\n");
+        return;
+    }
+    for(unsigned i=0;i<n;i++){
+        p[n-1-i]=(unsigned char)(x->d[i/4]>>(8*(i%4)));
+    }
+}
+
+uint32_t num_bn_sub(num_bn_t *r,const num_bn_t *a,const num_bn_t *b,unsigned w){
+    if(!r||!a||!b||w>128){
+        num_log_err("num_bn_sub: invalid input\n");
+        return 0;
+    }
+    uint64_t borrow=0;
+    for(unsigned i=0;i<w;i++){
+        uint64_t v=(uint64_t)a->d[i]-b->d[i]-borrow;
+        r->d[i]=(uint32_t)v;
+        borrow=v>>63;
+    }
+    memset(r->d+w,0,(128-w)*sizeof *r->d);
+    return (uint32_t)borrow;
+}
+
+unsigned num_bn_is_zero(const num_bn_t *a,unsigned w){
+    if(!a||w>128){
+        num_log_err("num_bn_is_zero: invalid input\n");
+        return 0;
+    }
+    uint32_t v=0;
+    for(unsigned i=0;i<w;i++){
+        v|=a->d[i];
+    }
+    return v==0;
+}
+
+void num_bn_select(num_bn_t *a,const num_bn_t *b,unsigned bit,unsigned w){
+    if(!a||!b||bit>1||w>128){
+        num_log_err("num_bn_select: invalid input\n");
+        return;
+    }
+    for(unsigned i=0;i<w;i++){
+        a->d[i]^=(a->d[i]^b->d[i])&(0U-bit);
+    }
+}
+
+void num_mod_reduce_once(const num_mod_t *f,num_bn_t *a,unsigned high){
+    num_bn_t t;
+    unsigned borrow=num_bn_sub(&t,a,&f->m,f->w);
+    num_bn_select(a,&t,high|(borrow^1),f->w);
+}
+
+void num_mod_add(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b){
+    uint64_t c=0;
+    for(unsigned i=0;i<f->w;i++){
+        c+=(uint64_t)a->d[i]+b->d[i];
+        r->d[i]=(uint32_t)c;
+        c>>=32;
+    }
+    memset(r->d+f->w,0,(128-f->w)*sizeof *r->d);
+    num_mod_reduce_once(f,r,(unsigned)c);
+}
+
+void num_mod_sub(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b){
+    uint32_t mask=0U-num_bn_sub(r,a,b,f->w);
+    uint64_t c=0;
+    for(unsigned i=0;i<f->w;i++){
+        c+=(uint64_t)r->d[i]+(mask&f->m.d[i]);
+        r->d[i]=(uint32_t)c;
+        c>>=32;
+    }
+}
+
+int num_mod_init(num_mod_t *f,const unsigned char *m,size_t n){
+    if(!f||!m||!n||n>sizeof f->m.d||!m[0]||!(m[n-1]&1)||(n==1&&m[0]==1)){
+        num_log_err("num_mod_init: invalid odd modulus\n");
+        return 1;
+    }
+    f->m=num_bn_read_be(m,n);
+    f->w=(unsigned)((n+3)/4);
+    uint32_t x=1;
+    for(unsigned i=0;i<5;i++){
+        x*=2-f->m.d[0]*x;
+    }
+    f->inv=0U-x;
+    f->one=(num_bn_t){{1}};
+    for(unsigned i=0;i<f->w*32;i++){
+        num_mod_add(f,&f->one,&f->one,&f->one);
+    }
+    f->rr=f->one;
+    for(unsigned i=0;i<f->w*32;i++){
+        num_mod_add(f,&f->rr,&f->rr,&f->rr);
+    }
+    return 0;
+}
+
+void num_mont_mul(const num_mod_t *f,num_bn_t *r,const num_bn_t *a,const num_bn_t *b){
+    uint32_t t[130]={0};
+    unsigned w=f->w;
+    for(unsigned i=0;i<w;i++){
+        uint64_t c=0;
+        for(unsigned j=0;j<w;j++){
+            c+=(uint64_t)a->d[i]*b->d[j]+t[j];
+            t[j]=(uint32_t)c;
+            c>>=32;
+        }
+        c+=t[w];
+        t[w]=(uint32_t)c;
+        t[w+1]=(uint32_t)(c>>32);
+        uint32_t q=t[0]*f->inv;
+        c=0;
+        for(unsigned j=0;j<w;j++){
+            c+=(uint64_t)q*f->m.d[j]+t[j];
+            if(j){
+                t[j-1]=(uint32_t)c;
+            }
+            c>>=32;
+        }
+        c+=t[w];
+        t[w-1]=(uint32_t)c;
+        t[w]=t[w+1]+(uint32_t)(c>>32);
+    }
+    memcpy(r->d,t,w*sizeof *t);
+    memset(r->d+w,0,(128-w)*sizeof *r->d);
+    num_mod_reduce_once(f,r,t[w]);
+}
+
+void num_mont_decode(const num_mod_t *f,num_bn_t *a){
+    const num_bn_t one={{1}};
+    num_mont_mul(f,a,a,&one);
+}
+
+void num_mont_pow(const num_mod_t *f,num_bn_t *a,const num_bn_t *e,unsigned bits){
+    if(bits>4096){
+        num_log_err("num_mont_pow: exponent too long\n");
+        return;
+    }
+    num_bn_t r=f->one,t;
+    while(bits--){
+        num_mont_mul(f,&r,&r,&r);
+        num_mont_mul(f,&t,&r,a);
+        num_bn_select(&r,&t,(e->d[bits/32]>>(bits%32))&1,f->w);
+    }
+    *a=r;
+}
+
+int num_mod_valid(const num_mod_t *f,const num_bn_t *a){
+    num_bn_t t;
+    return num_bn_sub(&t,a,&f->m,128)&(1^num_bn_is_zero(a,128));
+}
+
+void num_mont_inv_prime(const num_mod_t *f,num_bn_t *a){
+    const num_bn_t two={{2}};
+    num_bn_t e;
+    num_bn_sub(&e,&f->m,&two,f->w);
+    num_mont_pow(f,a,&e,f->w*32);
+}
+
+#ifndef DARRAY_H
+#undef da_init
+#undef da_resize
+#undef da_clear
+#endif
 #undef NUM_SIGN
 #undef NUM_BITS
 #undef num_log_err

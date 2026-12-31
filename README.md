@@ -40,7 +40,9 @@
 
 6. qjson.h：在可写缓冲区中原地解析 JSON
 
-7. number.h：多字补码整数 `num_t` 和固定宽度 `num128_t` / `num256_t` / `num512_t`
+7. number.h：无符号大端读写与模运算、多字补码整数 `num_t` 和固定宽度 `num128_t` / `num256_t` / `num512_t`
+
+8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
 ## qjson 原地解析
 
@@ -75,6 +77,48 @@ int main(void){
 - 低层辅助接口也已公开：`num_fixed_mul_word`、`num_fixed_add_product`、`num_fixed_ge` / `num_fixed_sub_ext`、`num_fixed_shift_in`、`num_fixed_udiv`、`num_fixed_left_bits` / `num_fixed_right_bits` 及对应的 `_scalar` 版本。它们要满足头文件注释里的前提：`num_fixed_ge` 的 `a` 有 `n+1` 字、`num_fixed_udiv` 的 `q` 已清零且不能与输入重叠、`y` 非零、移位 `bits` 在 1..63 之间。
 - 编译目标支持 SSE2 时，移位使用 128 位 SSE2 向量化；SSE3 / SSE4 / AVX1 目标同样定义 `__SSE2__`，沿用该路径。加减乘除仍为标量实现：SSE2 与 AVX1 没有 64 位多字进位 / 乘除可用的宽整数 SIMD 指令，强行拆成向量反而会变慢。`-U__SSE2__` 或 `-mno-sse2` 可走纯标量路径。
 
+## 无符号大数与大端转换
+
+`number.h` 的 `num_bn_t` 保存最多 4096 位无符号整数，内部 `d[0]` 为最低 32 位字。与外部交换数据时使用大端字节序。
+
+- `num_bn_read_be(p,n)` 读取最多 512 字节，高位补零。`num_bn_write_be(p,n,&x)` 写出低 n 字节，短缓冲区会截去高位。传入空指针或超过 512 字节时读取返回零，写入不操作。
+- `num_bn_sub`、`num_bn_is_zero` 和 `num_bn_select` 分别提供带借位返回值的减法、判零和条件选择。宽度 w 以 32 位字计，最多 128 个字。
+- `num_mod_init(&f,m,n)` 从无前导零的大端奇数初始化 `num_mod_t`，要求模数大于 1，成功返回 0，非法返回 1。仅在成功后使用上下文。`num_mod_valid` 检查值是否在 1 到模数减 1 之间。`num_mod_add` 和 `num_mod_sub` 要求输入已约减。`num_mod_reduce_once` 只对小于两倍模数的值做一次条件减法。
+- `num_mont_mul(&f,&x,&x,&f.rr)` 将已约减的 x 转入 Montgomery 域。在域内用 `num_mont_mul` 乘法、`num_mont_pow` 模幂、`num_mont_inv_prime` 素数模求逆，最后用 `num_mont_decode(&f,&x)` 转回普通整数。指数使用普通表示的低 bits 位，最多 4096 位。求逆要求调用者保证模数为素数，零输入映射为零。
+
+## passwd.h 编码、校验与加密
+
+在一个 `.c` 文件中定义 `PASSWD_IMPLEMENTATION` 后包含 `passwd.h`，链接 libcds 时省略实现宏。旧的 `pwd_` 前缀统一改为 `pas_`。长度以字节计，输入指针不能为空。返回指针的函数失败时返回 NULL，成功时由调用者用 `free` 释放。校验函数匹配返回 1，否则返回 0。
+
+- `pas_hex_encode(s)` 和 `pas_hex_decode(s)` 处理 NUL 结尾的字符串。十六进制输出大写，解码忽略大小写。将 hex 换成 base32、base64、base64url 或 url 可使用其他编码。Base32、Base64 输出带填充，Base64URL 输出无填充，解码接受省略填充并检查尾位。URL 按组件编码，空格编码为 %20，解码保留加号。
+- `pas_pem_encode(s,label)` 和 `pas_pem_decode(s,label)` 处理单个 PEM 块，标签如 `CERTIFICATE`。正文每行最多输出 64 个字符，解码接受 LF 和 CRLF，不解析证书内容。
+- Base64、Base64URL、URL、PEM 支持二进制输入，如 `pas_base64url_decode_ex(data,len,&out_len)` 和 `pas_pem_encode_ex(data,len,label,&out_len)`。输出附加 NUL，长度不含它，可传 NULL 忽略长度。`pas_base64url_check(data,len)`、`pas_url_check(data,len)` 和 `pas_pem_check(data,len,label)` 检查能否解码。
+- `pas_sha256(data,len)` 返回小写十六进制摘要，`pas_sha256_check(data,len,expected)` 接受大小写十六进制。可替换为 md5、sha1、sha224、sha384、sha512。MD5 和 SHA-1 仅供兼容。
+- `pas_crc16`、`pas_crc32`、`pas_crc32c`、`pas_crc64` 接受 data 和 len，分别返回 IBM-3740、ISO-HDLC、Castagnoli、ECMA-182 的无符号整数校验值。对应的 `_check` 第三个参数为期望整数。CRC 只检查意外损坏。
+- `pas_aes_encode(data,len,key,key_len,nonce,&out_len)` 使用 AES-GCM，密钥为 16、24 或 32 字节。同一密钥下每次加密必须使用不同的 12 字节 nonce，并单独保存。输出为二进制密文后接 16 字节认证标签，不含 nonce，无附加认证数据。`pas_aes_decode` 参数相同，传入含标签的总长度，认证失败返回 NULL。`pas_aes_check` 省略最后一个参数，只验证标签。
+- `pas_random_secure(buf,len)` 填满缓冲区返回 1，失败返回 0。x86 GCC/Clang 启用 `-mrdseed` 时先检查 CPU 并尝试 RDSEED，再使用系统随机源（Linux getrandom、Unix /dev/urandom、Windows BCryptGenRandom，Windows 需链接 bcrypt）。`pas_random(buf,len)` 在安全来源全部失败时使用时间种子填充并返回 -1，结果可预测且可能重复。生成密钥时只用安全接口并检查返回值。
+
+### TLS 1.2 / 1.3 密码算法
+
+**使用 P-256、ECDH、ECDSA 或 RSA 时，必须在首次包含 `passwd.h` 前包含 `number.h`。** 声明和实现均按这个顺序启用。未包含 `number.h` 时，这些接口不可用，其他算法仍可独立使用。直接编译源码时，在一个 `.c` 中定义 `NUMBER_IMPLEMENTATION` 并包含 `number.h`，允许和 `PASSWD_IMPLEMENTATION` 分处不同文件。联用 `darray.h` 时顺序为 `darray.h` → `number.h` → `passwd.h`。
+
+`passwd.h` 提供 SHA-256 套件的基础运算。调用者负责握手、转录消息、记录序号和 nonce 构造、证书链与身份验证。除 GCM 的分配接口外，下列函数由调用者提供独立输出缓冲区，成功返回 1，失败返回 0。失败时丢弃输出。密钥、摘要、签名和共享秘密都按二进制传递。
+
+| 用途 | 接口与约定 |
+|---|---|
+| 记录认证加密 | `pas_aes_encode_ex`、`pas_aes_decode_ex` 在 nonce 后、out_len 前增加 aad、alen。`pas_aes_check_ex` 省略 out_len。无附加数据传 NULL、0。TLS 1.3 的 AAD 包括完整的 5 字节密文记录头。 |
+| 摘要和消息认证 | `pas_sha256_raw(data,len,out)`、`pas_hmac_sha256(key,k,data,n,out)` 输出 32 字节。 |
+| TLS 1.2 | `pas_tls12_prf(key,k,label,seed,n,out,len)` 使用 P_SHA256。label 为 NUL 结尾字符串，计算时不含末尾 NUL。 |
+| HKDF-SHA256 | `pas_hkdf_extract(salt,slen,ikm,n,out)` 输出 32 字节 PRK。`pas_hkdf_expand(prk,info,n,out,len)` 最多输出 8160 字节。 |
+| TLS 1.3 | `pas_tls13_expand_label(secret,label,ctx,n,out,len)` 自动添加 `tls13 ` 前缀，ctx 是原始上下文。`pas_tls13_derive_secret(secret,label,messages,n,out)` 对输入的握手转录字节计算 SHA-256，空转录传 `"",0`，输出 32 字节。 |
+| ECDHE | 每次握手用 `pas_p256_keygen(priv,pub)` 生成新密钥。私钥为 32 字节大端，公钥为 65 字节未压缩点。`pas_p256_public(priv,pub)` 导出公钥。`pas_p256_ecdh(priv,peer,out)` 检查对端点并输出 32 字节共享秘密。读取网络数据时先检查 peer 长度恰为 65。 |
+| ECDSA | `pas_ecdsa_sha256_sign(priv,data,n,sig,&len)` 需要至少 72 字节签名缓冲区，返回实际 DER 长度。`pas_ecdsa_sha256_verify(pub,data,n,sig,len)` 验证 DER 签名。 |
+| RSA | `pas_rsa_pss_sha256_sign(mod,bytes,e,priv,data,len,sig)` 和 `pas_rsa_pss_sha256_verify(mod,bytes,e,data,len,sig,slen)` 使用 MGF1-SHA256 和 32 字节盐。将 pss 换成 pkcs1 可处理 PKCS#1 v1.5 签名。模数长度 bytes 为 256 至 512 的 4 字节倍数，最高位置 1。模数、私有指数和签名均为 bytes 字节大端，公有指数为 32 位无符号整数。 |
+
+签名接口内部对消息做一次 SHA-256。TLS 1.3 的 CertificateVerify 使用 RSA-PSS 或 ECDSA，PKCS#1 v1.5 仅用于证书签名验证。RSA 接口接收已有密钥参数，不解析 PEM 或生成密钥。私钥运算未经独立侧信道审计，RSA 未实现盲化，避免用于生产密钥。
+
+为兼容历史数据，`pas_hmac_sha1` 输出 20 字节，`pas_aes128_cbc_encode(data,n,key,iv,out)` 和 `pas_aes128_cbc_decode` 处理整块数据，key 和 iv 各 16 字节，输出 n 字节，不负责填充或认证。根据 [RFC 10015 §4](https://www.rfc-editor.org/rfc/rfc10015.html#section-4)，TLS 1.2 不再协商静态 RSA 密钥交换。TLS 1.3 基础算法要求见 [RFC 9846 §9.1](https://www.rfc-editor.org/rfc/rfc9846.html#section-9.1)。
+
 ## HTML 解析
 
 在一个 `.c` 文件中定义 `MARKUPLANG_IMPLEMENTATION` 后包含 `markuplang.h`，其他调用文件直接包含头文件。链接 libcds 时直接包含头文件即可。在线阅览可打开 [HTML 解析参考页](docs/html/markuplang.html)。
@@ -95,7 +139,7 @@ git clone https://github.com/lupupulu/CDS.git
 
 CDS可以选择编译成静态库、共享库或直接使用
 
-但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h number.h）放到一个可以被识别的文件夹
+但无论如何，都必须将头文件（即darray.h confc.h input.h rbtree.h markuplang.h number.h passwd.h）放到一个可以被识别的文件夹
 
 *建议直接复制CDS文件夹到项目源码目录下，而如果需要全局的支持的话，对于linux，建议在/usr/local/include内创建CDS文件夹并复制头文件到其中，或者也可以复制到/usr/include，当然不建议用户那么做*
 
@@ -124,6 +168,10 @@ make clean    # 删除库文件、docs/ 和 build/
 
 ### 直接使用
 
+**与 `confc.h`、`input.h`、`number.h` 或 `passwd.h` 联用时，必须把 `darray.h` 放在这些头文件最前面。** 这些模块看到 `darray.h` 的声明后就会调用公共的 `da_*` 函数。直接使用源码时，在且仅在一个 `.c` 文件中先定义 `DARRAY_IMPLEMENTATION` 再包含 `darray.h`，否则链接时会缺少实现。其他文件只需先包含 `darray.h`。链接 libcds 时无需定义实现宏。
+
+单独使用上述任一模块时可省略 `darray.h`，此时使用内嵌数组操作。同一个 `.c` 文件中同时启用多个模块的实现时，请按下面的顺序共用 `darray.h`。
+
 对于小型项目建议直接使用，在需要的地方写入
 ```c
 #define DARRAY_IMPLEMENTATION
@@ -141,18 +189,14 @@ make clean    # 删除库文件、docs/ 和 build/
 #define NUMBER_IMPLEMENTATION
 #include "number.h"
 
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+
 #define INPUT_IMPLEMENTATION
 #include "input.h"
 ```
 
 当然并不是全部的文件都需要被包含，可以按照需求把一对define和include包含到项目，如果担心链接问题，请将以上部分单独写入一个文件中并将include改成头文件所在路径
-
-其中confc.h、input.h建议先定义
-```c
-#define DARRAY_IMPLEMENTATION
-#include "darray.h"
-```
-如果需要同时用到多个功能，务必先定义以上部分，除非你知道你在做什么
 
 ### 文档
 
