@@ -44,7 +44,7 @@
 
 8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
-9. chttp.h：HTTP 消息解析与生成、HTTP/2 帧解析与简易 HTTP/1.1 和 HTTP/2 服务器（定义 `CHTTP_IMPLEMENTATION` 启用实现）
+9. chttp.h：HTTP 消息解析与生成、HTTP/2 帧解析、阻塞式客户端与简易 HTTP/1.1 和 HTTP/2 服务器（定义 `CHTTP_IMPLEMENTATION` 启用实现）
    - `chttp_parse_message(&out,data,len)` 取代 `chttp_parse_request` 和 `chttp_parse_response`。调用前设 `out.response`，正数强制响应，负数强制请求，0 按开头是否为 `HTTP/` 自动判断。成功回填 1（响应）或 -1（请求），失败保留原值。复用时要重新自动判断，先设 `out.response=0`。
    - 请求行以 `HTTP/数字.数字` 结尾（各一位），响应行如 `HTTP/1.1 200 OK`，仅支持 HTTP/1.x 响应，`status_code` 范围为 100–599，`reason_phrase` 可为空，状态码后的空格仍须保留。各行用 CRLF 结束，头部以空行结束。解析时去掉字段值两端的空格和制表符。
    - 自动分配时用 `chttp_t out={0};` 初始化。传入的 `header_count_real` 为 0 时按需分配，成功后回填容量。再次直接调用会复用这块固定容量的数组。用完调用 `free(out.headers)`，如需重新自动分配，释放后将 `out` 清零。
@@ -83,6 +83,68 @@ free(msg.headers);
 - 只需要消息时可直接调用 `chttp_parse_frame(&msg,data,len)`。原来通过 `msg.frame` 读取元数据的代码改用 `chttp_parse_frame_raw`。所有帧切片均借用输入。原始载荷为 `frame.payload` 和 `frame.length`，去掉填充和可选前缀后，DATA 数据在 `frame.body` 和 `frame.body_len`，头块片段在 `frame.header_block`，PUSH_PROMISE 的承诺流编号在 `frame.promised_stream_id`。
 - DATA 转换只填本帧正文，借用原始字节，`response=0`。带 END_HEADERS 的完整请求头会填充 method、request_target、headers 和 `response=-1`，将 `:authority` 映射为 host。响应头会填充 status_code、headers 和 `response=1`。解码后的头字段和伪首部文本独立于输入，一次 `free(msg.headers)` 即可释放。转换成功会覆盖输出，复用前须先释放旧的动态 headers。
 - 单帧转换从空的 HPACK 动态表开始，不拼接多帧。控制帧、CONTINUATION、未结束的头块或依赖前帧动态表的头块可以单独解析，但不能直接转成消息。服务器在连接内保留动态表并拼接头块。协议格式见 [RFC 9113 §4](https://www.rfc-editor.org/rfc/rfc9113.html#section-4)。
+
+## chttp 地址与阻塞式客户端
+
+编译实现时使用 `-std=c99 -D_POSIX_C_SOURCE=200809L -pthread`。明文 HTTP 只需要 `CHTTP_IMPLEMENTATION` 和 `chttp.h`。HTTPS 沿用下方服务器的单头文件包含顺序，依次启用 `number.h`、`passwd.h`、`chttp.h`，也可直接链接 libcds。
+
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include "chttp.h"
+
+int main(void){
+    chttp_client_t client={0};
+    if(chttp_parse_address(&client.address,"127.0.0.1:8080",80)){
+        return 1;
+    }
+    char text[264];
+    chttp_str_t address={text,sizeof(text)};
+    if(chttp_format_address(&address,&client.address)){
+        return 1;
+    }
+    int status=chttp_client_head(&client,"/hello",3000);
+    printf("%s HEAD %d\n",text,status);
+
+    chttp_str_t body={0};
+    status=chttp_client_get(&client,"/hello",&body,3000);
+    if(body.len){
+        fwrite(body.data,1,body.len,stdout);
+    }
+    free((void *)body.data);
+    return status==200?0:1;
+}
+```
+
+- `chttp_parse_address(&addr,text,default_port)` 接收以 NUL 结尾的 ASCII 域名、IPv4 或 IPv6，不含协议、路径和用户信息。缺省端口时使用传入值。显式端口范围为 0 到 65535，客户端要求非零。裸 IPv6 使用默认端口，指定端口写成 `[::1]:8080`。结构体自带主机名存储，不保留方括号。
+- `chttp_format_address(&buf,&addr)` 总是输出端口，为 IPv6 添加方括号。缓冲区容量包含末尾 NUL，成功后长度不含 NUL，传入 `buf.data=NULL` 只测长。两个转换函数成功返回 0，失败返回 1 并保留输出。
+- HEAD 读到最终响应头就返回。GET 还会读完整个正文。两者返回实际 HTTP 状态码，包括 4xx 和 5xx。超时、连接或校验失败、响应不完整等错误返回 0，并保留正文输出。非空正文额外补 NUL，按 `body.len` 读取二进制内容。空正文为 `{NULL,0}`，复用前释放旧正文。
+- `chttp_client_send(&client,&request,&body,timeout_ms)` 接受 `chttp_t` 请求，设置方法、以 `/` 开头的目标以及可选请求头和正文。第三个参数可传 NULL 丢弃结果正文。客户端使用 HTTP/1.1，自动管理 Host、Connection、Content-Length，拒绝手动传入这些字段或 Transfer-Encoding。每次调用新建连接，不跟随重定向。支持定长、chunked 和关闭连接结束的响应，不解压内容。单个响应头最多 64 KiB，正文整体放入内存。
+- 超时按毫秒计，DNS、建连、握手、发送和接收共用一次等待预算。传 `-1` 无限等待，0 或小于 -1 立即失败。超时后未结束的系统 DNS 调用在后台自行释放资源。同步证书回调、本地文件读取和计算无法被计时器中断。
+- HTTPS 需设置 `client.https=1`，解析时通常指定默认端口 443。默认回调 `chttp_default_cert_search` 按顺序查找常见 POSIX 系统的 PEM 信任库，包括 Debian、Red Hat 系列、BSD 和 `/etc/ssl/cert.pem`。使用首个可读文件，找不到则失败。未直接访问 Windows 证书存储或 macOS 钥匙串。
+- 可设置 `client.cert_search` 和 `client.context`。回调 `int search(const chttp_address_t *address,const char **file,void *context)` 按目标提供替代 PEM 信任库路径，路径在本次调用期间须有效。返回 0 继续验证，非零拒绝连接。可在回调中调用默认函数。
+- TLS 1.3 支持 P-256 密钥交换、AES-128/256-GCM、P-256 ECDSA 或 RSA-PSS 的 SHA-256 握手签名。验证 SAN 域名或 IP、有效期、用途和有序证书链，最多 8 张对端证书，握手转录最多 48 KiB。支持 P-256 ECDSA 和 RSA PKCS#1 v1.5 的 SHA-256 证书签名，RSA 要求指数 65537、2048 至 4096 位且位数为 32 的倍数。仅实现部分 X.509 功能，不支持吊销检查、自动下载中间证书或构建替代路径。遇到不支持的链可能无法连接。
+
+### 独立解析 DNS 和验证证书
+
+这三个接口可以在不建立 HTTP 连接的情况下调用。成功返回 0，失败返回 1。
+
+```c
+chttp_address_t target;
+chttp_address_t *addresses=NULL;
+size_t count=0;
+if(!chttp_parse_address(&target,"example.org",443)&&
+    !chttp_resolve(&addresses,&count,&target,3000)){
+    for(size_t i=0;i<count;i++){
+        puts(addresses[i].host);
+    }
+    free(addresses);
+}
+```
+
+- `chttp_resolve(&addresses,&count,&target,timeout_ms)` 按系统顺序返回 IPv4 和 IPv6 数字地址，每项保留原端口。跳过需要作用域 ID 的 IPv6 地址。传 `-1` 无限等待，失败时两个输出保持不变。成功后只需释放一次数组。
+- `chttp_verify_certificate(&target,leaf,file)` 验证单张 DER 证书。若需要中间证书，调用 `chttp_verify_certificate_chain(&target,chain,count,file)`，其中 `chain` 是从叶证书到签发者排列的 `chttp_str_t` 数组。每个切片借用一张完整 DER 证书的字节，长度不含额外终止符。
+- `file` 传 NULL 使用系统默认信任库，也可以指定 PEM 文件路径。验证时保留原始目标域名，只有目标本身为 IP 时才用 IP 匹配 SAN。端口不参与验证。两个接口沿用上面的 HTTPS 验证范围，未启用 TLS 时返回 1。离线验证无法证明远端持有对应私钥。
 
 ## chttp 简易 HTTP/1.1 和 HTTP/2 服务器
 
