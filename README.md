@@ -13,6 +13,11 @@
 
 **注意⚠️：函数声明，结构体等仍可能变化，请不要随意更新版本，这可能导致您的项目无法编译**
 
+## v0.5.3-2 更新
+
+- 修复 ABI：`confc_t` 恢复为只含 `root` 指针，大小与 v0.5.0 相同。
+- 文件级注释改为保存在根表中键为 `"\0"` 的注释节点里。TOML、INI 和 YAML 映射根支持文件级注释；YAML 的序列/标量根或空根没有根表，不保存文件级注释。
+
 ## v0.5.3 更新
 
 - 新增 `chttp.h`，支持 HTTP 消息和 HTTP/2 帧、阻塞式客户端、简易服务器、DNS 和离线证书验证。
@@ -28,9 +33,9 @@
    - json严格遵循RFC 8259：注释、尾逗号、单引号、NaN/Infinity、字符串里的裸控制字符和非法UTF-8都不接受；语法错误时整棵树作废，`json_load` / `json_load_from_memory` 返回`root`为`NULL`的空树（打开`CONFC_DEBUG_OUTPUT`可以看到出错位置）
    - toml / yaml / json共用一套树：`confc_type_t` / `confc_pair_t` / `confc_array_t` / `confc_table_t` / `confc_t`，查找用`confc_find(root,"a.b[0]")`（JS风格路径：对象键用`.`分段，数组用`[下标]`，负数从末尾倒数；数组也兼容旧版`.0`这种非负下标写法，不支持`*` / `?`通配符），存取用`confc_take_*` / `confc_is_null` / `confc_lookup_table` / `confc_add_pair`（返回0成功、1失败，value失败时也会被释放）；`toml_type_t` / `yaml_type_t` / `json_type_t`等旧**类型**名字是它们的别名，`TOML_STRING` / `YAML_MAPPING` / `JSON_OBJECT`等标签是宏；函数别名已去掉，查找 / 存取 / 加键 / 卸载一律用`confc_*`；`toml_t` / `yaml_t` / `json_t` 都是`confc_t`的别名，根一律放在`root`里，卸载统一用`confc_unload`
    - 表里的键统一按key升序保存、查找用二分：yaml / json不再保持插入顺序，`confc_add_pair`插入的位置由key决定
-   - INI、TOML、YAML 读写时保留注释，JSON 写出时忽略注释。首行开始的连续注释归文件，遇空行结束。之后的整行注释归下一个键，行尾注释归当前键，末尾无后继键的注释归文件。文件头和文件尾分别在 `doc.comment.before`、`doc.comment.eol`。内联容器中的注释可能移到容器前。INI 也接受分号开头的整行注释和空白后的分号行尾注释。
-   - 共用树中的 `CONFC_COMMENT` 节点排在同名值之前，计入 `confc_table_t.size`。`confc_add_pair` 可单独插入或替换注释，`confc_find` 仍返回普通值。用 `confc_find_comment(root,"server.port")` 读取注释，遍历时用 `confc_take_comment` 检查节点。数组项的注释存放在 `comments` 中，不改变元素下标。
-   - `confc_comment_t note={CONFC_COMMENT,"# 端口\n","# 默认值"};` 配合 `confc_set_comment(&doc,"server.port",&note)` 可为已有键设置注释。接口复制内容，键名传 `NULL` 表示文件，注释传 `NULL` 表示清除。INI 使用 `ini_find_comment`、`ini_set_comment`。升级后请重新编译库和调用方，手工构造结构体时请零初始化。
+   - INI、TOML、YAML 读写时保留注释，JSON 写出时忽略注释。首行开始的连续注释归文件，遇空行结束。之后的整行注释归下一个键，行尾注释归当前键，末尾无后继键的注释归文件。文件头和文件尾分别是根表中键为 `"\0"` 的注释节点的 `before`、`eol`，用 `confc_find_comment(root,"\0")` 读取；根不是表时不保存文件级注释。内联容器中的注释可能移到容器前。INI 也接受分号开头的整行注释和空白后的分号行尾注释。
+   - 共用树中的 `CONFC_COMMENT` 节点排在同名值之前，计入 `confc_table_t.size`。`confc_add_pair` 可单独插入或替换注释，`confc_find` 仍返回普通值。用 `confc_find_comment(root,"server.port")` 读取注释，遍历时用 `confc_take_comment` 检查节点。根表中键为 `"\0"` 的注释节点保存文件级注释。数组项的注释存放在 `comments` 中，不改变元素下标。
+   - `confc_comment_t note={CONFC_COMMENT,"# 端口\n","# 默认值"};` 配合 `confc_set_comment(&doc,"server.port",&note)` 可为已有键设置注释。文件级注释的键传 `NULL` 或 `"\0"`：根为表时写入根表的 `"\0"` 节点，根为 `NULL` 时会创建空表，序列/标量根不支持。接口复制内容，注释传 `NULL` 表示清除。INI 使用 `ini_find_comment`、`ini_set_comment`。升级后请重新编译库和调用方，手工构造结构体时请零初始化。
    - 统一枚举有10个值：旧代码里覆盖了本格式全部标签、又没有`default`的`switch`会多出`-Wswitch`提示
    - 写出：`confc_write_toml` / `confc_write_yaml` / `confc_write_json(FILE *fp,confc_t *doc)`；JSON另有`confc_write_json_to_memory(confc_t *doc)`，返回malloc出来的字符串（调用者free），失败或根类型写不出去时返回NULL，内容和写到文件的一致。这四个函数还各有一个格式前缀的等价写法：`toml_write` / `yaml_write` / `json_write` / `json_write_to_memory`，直接转调对应的`confc_write_*`。目标格式表达不了的节点**直接跳过并记一条日志**（需`CONFC_DEBUG_OUTPUT`才看得到）：TOML没有null，YAML / JSON没有日期时间，JSON还写不了inf / nan。TOML的根必须是表，子表写成`[path]`、数组表写成`[[path]]`；YAML的字符串和键一律双引号包起来，免得被当成数字 / 布尔 / null
    - TOML 解析时，向内联表插入键值若分配失败，会丢弃整张内联表。写出时，构造表头路径若分配失败，会跳过该子表或数组表，继续写出同级表。开启 `CONFC_DEBUG_OUTPUT` 可查看错误日志。

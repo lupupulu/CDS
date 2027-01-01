@@ -198,8 +198,9 @@ typedef enum {
 
 /* 注释与值共用键名，查找时分开返回。before 保存键前的所有整行注释（含换行），
    eol 保存行尾注释（不含换行）。两者都保留 # 或 INI 的 ; 标记。
-   文档的 before 只收从首行开始的连续注释，eol 收末尾无后继键的整行注释。
-   字符串归文档所有，手工构造文档、键值对和数组时应零初始化。 */
+   文件级注释保存在根表中键为 "\0" 的注释节点（没有对应值）；根为数组或标量时
+   没有根表，文件级注释不保存。before 只收从首行开始的连续注释，eol 收末尾无
+   后继键的整行注释。字符串归文档所有，手工构造文档、键值对和数组时应零初始化。 */
 typedef struct {
     confc_type_t tp;
     char *before;
@@ -316,7 +317,8 @@ typedef struct {
 }confc_array_t;
 
 /* pairs 按 key 升序保存，size 包含 CONFC_COMMENT 节点。
-   同名注释排在普通值之前，二者可分别用 confc_add_pair 插入或替换。 */
+   同名注释排在普通值之前，二者可分别用 confc_add_pair 插入或替换。
+   根表中键为 "\0" 的注释节点保存文件级注释。 */
 typedef struct {
     confc_type_t tp;
     confc_pair_t *pairs;
@@ -324,10 +326,10 @@ typedef struct {
 }confc_table_t;
 
 /* 文档根可以是表、数组或标量，所以单独包一层；空文档 root 为 NULL。
+   文件级注释是根表中键为 "\0" 的注释节点，用 confc_find_comment(root,"\0") 读取。
    toml_t / yaml_t / json_t 都是它的别名，三种格式的根一律放在 root 里 */
 typedef struct {
     confc_type_t *root;
-    confc_comment_t comment;   /* 文首和文末整行注释 */
 }confc_t;
 
 /* tp 为 NULL 或 CONFC_NULL 时返回 1（缺键和空值都算空） */
@@ -346,9 +348,11 @@ int confc_is_null(confc_type_t *tp);
  * @return 对应的值；找不到返回 NULL
  */
 confc_type_t *confc_find(confc_type_t *root,const char *key);
-/* 和 confc_find 共用路径，注释不占用值的命名空间。没有注释时返回 NULL。 */
+/* 和 confc_find 共用路径，注释不占用值的命名空间。没有注释时返回 NULL。
+   key 为 NULL 或 "\0" 时返回根表中的文件级注释（只支持表根）。 */
 const confc_comment_t *confc_find_comment(confc_type_t *root,const char *key);
-/* 按同名路径复制注释。key 为 NULL 表示文件，comment 为 NULL 清除注释。
+/* 按同名路径复制注释。key 为 NULL 或 "\0" 表示文件级注释，comment 为 NULL
+   清除注释；文件级注释要求根为表（root 为 NULL 时会创建空表）。
    整行注释须带标记和换行，行尾注释须带标记。成功返回 0，失败返回 1。 */
 int confc_set_comment(confc_t *doc,const char *key,const confc_comment_t *comment);
 
@@ -969,7 +973,8 @@ static confc_pair_t *confc_table_pair(confc_table_t *table,const char *seg,size_
 }
 
 static confc_comment_t *confc_pair_comment(confc_table_t *table,confc_pair_t *pair){
-    if(!pair||pair==table->pairs||strcmp(pair[-1].key,pair->key)){
+    /* 空键留给文件级注释，不能当作普通值的键注释。 */
+    if(!pair||pair==table->pairs||pair->key[0]=='\0'||strcmp(pair[-1].key,pair->key)){
         return NULL;
     }
     return confc_take_comment(pair[-1].value);
@@ -982,6 +987,19 @@ static confc_comment_t *confc_key_comment(confc_table_t *table,confc_pair_t *pai
     size_t pos=confc_pair_position(table,key,strlen(key),1);
     if(pos<table->size&&!strcmp(table->pairs[pos].key,key)){
         return confc_take_comment(table->pairs[pos].value);
+    }
+    return NULL;
+}
+
+static confc_comment_t *confc_file_comment(confc_type_t *root){
+    if(root==NULL||*root!=CONFC_TABLE){
+        return NULL;
+    }
+    confc_table_t *table=(confc_table_t *)root;
+    size_t pos=confc_pair_position(table,"",0,1);
+    if(pos<table->size&&table->pairs[pos].key[0]=='\0'&&table->pairs[pos].value&&
+        *table->pairs[pos].value==CONFC_COMMENT){
+        return (confc_comment_t *)table->pairs[pos].value;
     }
     return NULL;
 }
@@ -1183,8 +1201,13 @@ confc_type_t *confc_find(confc_type_t *root,const char *key){
 }
 
 const confc_comment_t *confc_find_comment(confc_type_t *root,const char *key){
-    confc_comment_t *note=NULL;
-    confc_resolve(root,key,&note,0,NULL);
+    confc_comment_t *note;
+    if(key==NULL||key[0]=='\0'){
+        note=confc_file_comment(root);
+    }else{
+        note=NULL;
+        confc_resolve(root,key,&note,0,NULL);
+    }
     if(!note||(!note->before&&!note->eol)){
         return NULL;
     }
@@ -1196,9 +1219,30 @@ int confc_set_comment(confc_t *doc,const char *key,const confc_comment_t *commen
         confc_log_err("confc_set_comment: doc is NULL\n");
         return 1;
     }
-    confc_comment_t *note=key?NULL:&doc->comment;
+    /* 文件级注释存在根表的空键上：TOML / INI 的根总是表，YAML 只有映射根能保存。 */
+    if(key==NULL||key[0]=='\0'){
+        if(comment&&(!confc_valid_lines(comment->before,0,0)||!confc_valid_lines(comment->eol,0,0))){
+            confc_log_err("confc_set_comment: invalid comment\n");
+            return 1;
+        }
+        if(comment==NULL||(!comment->before&&!comment->eol)){
+            return doc->root&&*doc->root==CONFC_TABLE?
+                confc_store_comment((confc_table_t *)doc->root,"",NULL):0;
+        }
+        if(doc->root==NULL){
+            doc->root=confc_new_node(sizeof(confc_table_t),CONFC_TABLE);
+            if(doc->root==NULL){
+                return 1;
+            }
+        }else if(*doc->root!=CONFC_TABLE){
+            confc_log_err("confc_set_comment: file comment requires a table root\n");
+            return 1;
+        }
+        return confc_store_comment((confc_table_t *)doc->root,"",comment);
+    }
+    confc_comment_t *note=NULL;
     confc_table_t *parent=NULL;
-    if(key&&!confc_resolve(doc->root,key,&note,comment!=NULL,&parent)&&!(parent&&note)){
+    if(!confc_resolve(doc->root,key,&note,comment!=NULL,&parent)&&!(parent&&note)){
         confc_log_err("confc_set_comment: key not found\n");
         return 1;
     }
@@ -1213,7 +1257,7 @@ int confc_set_comment(confc_t *doc,const char *key,const confc_comment_t *commen
     if(!note){
         return comment!=NULL;
     }
-    return confc_replace_comment(note,comment,0,key==NULL);
+    return confc_replace_comment(note,comment,0,0);
 }
 
 confc_type_t *confc_lookup_table(confc_table_t *table,const char *name){
@@ -1232,7 +1276,6 @@ void confc_unload(confc_t *doc){
         return;
     }
     confc_free_value(doc->root);
-    confc_clear_comment(&doc->comment);
     doc->root=NULL;
 }
 
@@ -1598,7 +1641,8 @@ confc_t confc_from_ini(const ini_t *file){
         }
     }
 
-    if(confc_copy_comment(&ret.comment,&file->comment)){
+    if((file->comment.before||file->comment.eol)&&
+        confc_store_comment((confc_table_t *)root,"",&file->comment)){
         confc_free_value(root);
         return ret;
     }
@@ -1655,7 +1699,7 @@ typedef struct {
 }confc_out_t;
 
 static void confc_toml_value(confc_out_t *out,confc_type_t *v);
-static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path);
+static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path,int root);
 static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent,const char *end);
 static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent);
 static void confc_yaml_array(confc_out_t *out,confc_array_t *arr,int indent);
@@ -3804,7 +3848,8 @@ toml_t toml_load_from_memory(const char *file){
     confc_table_t *now_table=(confc_table_t *)root;
     int now_detached=0;
     confc_comment_t pending={0};
-    size_t i=confc_read_header(file,&ret.comment.before,0);
+    confc_comment_t file_comment={.tp=CONFC_COMMENT};
+    size_t i=confc_read_header(file,&file_comment.before,0);
     while(file[i]!='\0'){
         i+=strspn(file+i," \t\r\n");
         if(!file[i]){
@@ -3822,8 +3867,14 @@ toml_t toml_load_from_memory(const char *file){
         }
     }
 
-    ret.comment.tp=CONFC_COMMENT;
-    ret.comment.eol=pending.before;
+    file_comment.eol=pending.before;
+    pending.before=NULL;
+    if((file_comment.before||file_comment.eol)&&
+        confc_store_comment((confc_table_t *)root,"",&file_comment)){
+        confc_log_err("toml_load_from_memory: cannot store file comment\n");
+    }
+    confc_clear_comment(&file_comment);
+    confc_clear_comment(&pending);
     /* 收尾：释放最后一个脱离树的临时表（如果有） */
     if(now_detached){
         confc_free_value((confc_type_t *)now_table);
@@ -5162,13 +5213,19 @@ yaml_t yaml_load_from_memory(const char *file){
     if(file==NULL){
         return ret;
     }
-    size_t i=confc_read_header(file,&ret.comment.before,0);
+    confc_comment_t file_comment={.tp=CONFC_COMMENT};
+    size_t i=confc_read_header(file,&file_comment.before,0);
     confc_comment_t note={0};
     ret.root=yaml_parse_document(&note,file,&i);
-    ret.comment.tp=CONFC_COMMENT;
-    confc_append_lines(&ret.comment.eol,note.before);
-    confc_append_lines(&ret.comment.eol,note.eol);
+    confc_append_lines(&file_comment.eol,note.before);
+    confc_append_lines(&file_comment.eol,note.eol);
     confc_clear_comment(&note);
+    /* 只有映射根有地方放文件级注释；序列/标量根保持原样。 */
+    if((file_comment.before||file_comment.eol)&&ret.root&&*ret.root==CONFC_TABLE&&
+        confc_store_comment((confc_table_t *)ret.root,"",&file_comment)){
+        confc_log_err("yaml_load_from_memory: cannot store file comment\n");
+    }
+    confc_clear_comment(&file_comment);
     return ret;
 }
 
@@ -6080,7 +6137,7 @@ static void confc_toml_aot(confc_out_t *out,confc_array_t *arr,da_str *path){
             continue;
         }
         confc_toml_header(out,path,1,arr->comments?&arr->comments[k]:NULL);
-        confc_toml_table(out,(confc_table_t *)item,path);
+        confc_toml_table(out,(confc_table_t *)item,path,0);
     }
 }
 
@@ -6110,11 +6167,14 @@ static void confc_toml_comments(confc_out_t *out,confc_type_t *v){
     }
 }
 
-static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
+static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path,int root){
     /* 第一遍：本层的标量和数组直接 key = value。TOML 要求表头之前的键都属于当前表，
        所以子表和数组表必须留到第二遍 */
     for(size_t i=0;i<t->size;i++){
         confc_type_t *v=t->pairs[i].value;
+        if(root&&t->pairs[i].key[0]=='\0'&&v&&*v==CONFC_COMMENT){
+            continue;   /* 根表的空键注释由 confc_write_toml 在表外写出 */
+        }
         if(v==NULL||*v==CONFC_TABLE||*v==CONFC_ARRAY_OF_TABLES){
             continue;
         }
@@ -6143,7 +6203,7 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
             confc_log_err("confc_write_toml: out of memory building table path\n");
         }else if(*v==CONFC_TABLE){
             confc_toml_header(out,path,0,confc_pair_comment(t,&t->pairs[i]));
-            confc_toml_table(out,(confc_table_t *)v,path);
+            confc_toml_table(out,(confc_table_t *)v,path,0);
         }else{
             confc_toml_aot(out,(confc_array_t *)v,path);
         }
@@ -6152,21 +6212,13 @@ static void confc_toml_table(confc_out_t *out,confc_table_t *t,da_str *path){
 }
 
 static int confc_write_only_comments(FILE *fp,confc_t *doc){
-    if(!fp||!doc||(doc->root&&*doc->root!=CONFC_COMMENT)){
-        return 0;
-    }
-    if(!doc->root&&!doc->comment.before&&!doc->comment.eol){
+    if(!fp||!doc||!doc->root||*doc->root!=CONFC_COMMENT){
         return 0;
     }
     confc_out_t out={fp,NULL,0,0};
-    confc_comment_lines(&out,doc->comment.before,0);
-    out.at_start=1;
-    if(doc->root){
-        confc_comment_t *note=(confc_comment_t *)doc->root;
-        confc_comment_lines(&out,note->before,0);
-        confc_comment_lines(&out,note->eol,0);
-    }
-    confc_comment_lines(&out,doc->comment.eol,0);
+    confc_comment_t *note=(confc_comment_t *)doc->root;
+    confc_comment_lines(&out,note->before,0);
+    confc_comment_lines(&out,note->eol,0);
     return 1;
 }
 
@@ -6185,10 +6237,11 @@ void confc_write_toml(FILE *fp,confc_t *doc){
     da_str path;
     da_init(&path);
     confc_out_t out={fp,NULL,0,0};
-    confc_comment_lines(&out,doc->comment.before,0);
+    confc_comment_t *file_comment=confc_file_comment(doc->root);
+    confc_comment_lines(&out,file_comment?file_comment->before:NULL,0);
     out.at_start=1;
-    confc_toml_table(&out,(confc_table_t *)doc->root,&path);
-    confc_comment_lines(&out,doc->comment.eol,0);
+    confc_toml_table(&out,(confc_table_t *)doc->root,&path,1);
+    confc_comment_lines(&out,file_comment?file_comment->eol:NULL,0);
     da_clear(&path);
 }
 
@@ -6260,6 +6313,9 @@ static void confc_yaml_value(confc_out_t *out,confc_type_t *v,int indent,const c
 static void confc_yaml_table(confc_out_t *out,confc_table_t *t,int indent){
     for(size_t i=0;i<t->size;i++){
         confc_type_t *v=t->pairs[i].value;
+        if(indent==0&&t->pairs[i].key[0]=='\0'&&v&&*v==CONFC_COMMENT){
+            continue;   /* 根表的空键注释由 confc_write_yaml 在表外写出 */
+        }
         if(v&&*v==CONFC_COMMENT){
             confc_write_unpaired(out,t,i,indent);
             continue;
@@ -6306,7 +6362,8 @@ void confc_write_yaml(FILE *fp,confc_t *doc){
         return;
     }
     confc_out_t out={fp,NULL,0,0};
-    confc_comment_lines(&out,doc->comment.before,0);
+    confc_comment_t *file_comment=confc_file_comment(root);
+    confc_comment_lines(&out,file_comment?file_comment->before:NULL,0);
     out.at_start=1;
     if(*root==CONFC_TABLE&&((confc_table_t *)root)->size>0){
         confc_yaml_table(&out,(confc_table_t *)root,0);
@@ -6316,7 +6373,7 @@ void confc_write_yaml(FILE *fp,confc_t *doc){
         confc_yaml_inline(&out,root);
         confc_out_char(&out,'\n');
     }
-    confc_comment_lines(&out,doc->comment.eol,0);
+    confc_comment_lines(&out,file_comment?file_comment->eol:NULL,0);
 }
 
 /* JSON 没有日期时间，也写不了 inf / nan */

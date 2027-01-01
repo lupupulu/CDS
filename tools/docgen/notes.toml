@@ -5,7 +5,7 @@
 [index]
 title = 'CDS 参考手册'
 chm_title = 'CDS Reference'
-lead = 'CDS v0.5.3 提供十个 C99 单头文件模块。可在一个 .c 文件中定义对应的实现宏，也可链接 libcds。'
+lead = 'CDS v0.5.3-2 提供十个 C99 单头文件模块。可在一个 .c 文件中定义对应的实现宏，也可链接 libcds。'
 tips = [
     '十个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
     '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
@@ -180,10 +180,10 @@ brief = '日期时间节点（只有 TOML 会产生）：time 是 Unix 时间戳
 brief = '数组节点，items 的每个元素都是 confc_type_t *；CONFC_ARRAY_OF_TABLES 复用同一布局，元素类型为 CONFC_TABLE。'
 
 [types.confc_table_t]
-brief = '表节点。pairs 按 key 升序保存，size 包含注释。同名的 CONFC_COMMENT 排在普通值之前，二者可分别替换。'
+brief = '表节点。pairs 按 key 升序保存，size 包含注释。同名的 CONFC_COMMENT 排在普通值之前，二者可分别替换。根表中键为 "\0" 的注释节点保存文件级注释。'
 
 [types.confc_t]
-brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；comment.before 保存从首行开始的连续注释，comment.eol 保存文末注释。空文档或解析失败时 root 为 NULL。toml_t / yaml_t / json_t 都是它的别名。'
+brief = 'TOML / YAML / JSON 的文档根。文档可以是表、数组或标量，所以单独包一层；文件级注释是根表中键为 "\0" 的注释节点。空文档或解析失败时 root 为 NULL。toml_t / yaml_t / json_t 都是它的别名。'
 
 [types.toml_type_t]
 brief = 'confc_type_t 的别名（TOML 值的类型标签）；TOML_STRING 等标签是 CONFC_* 的宏别名。'
@@ -805,7 +805,7 @@ brief = '清空数组并保留容量，等价于 da_fake_clear。'
 
 
 [types.confc_comment_t]
-brief = 'CONFC_COMMENT 节点。before 保存键前整行注释（含换行），eol 保存行尾注释（不含换行）。两者保留注释标记，由文档持有。'
+brief = 'CONFC_COMMENT 节点。before 保存键前整行注释（含换行），eol 保存行尾注释（不含换行）。两者保留注释标记，由文档持有。根表中键为 "\0" 的节点保存文件级注释。'
 
 [types.toml_comment_t]
 brief = 'confc_comment_t 的别名。'
@@ -817,10 +817,10 @@ brief = 'confc_comment_t 的别名。'
 brief = '返回 CONFC_COMMENT 节点。参数为 NULL 或类型不匹配时返回 NULL。'
 
 [functions.confc_find_comment]
-brief = '按 confc_find 的路径查找同名注释。返回的指针归文档所有，未找到返回 NULL。'
+brief = '按 confc_find 的路径查找同名注释。key 为 NULL 或 "\0" 时返回根表中的文件级注释。返回的指针归文档所有，未找到返回 NULL。'
 
 [functions.confc_set_comment]
-brief = '复制注释到指定路径。key 为 NULL 表示文件，comment 为 NULL 清除注释。整行注释需带标记和换行，行尾注释需带标记。成功返回 0，失败返回 1。'
+brief = '复制注释到指定路径。key 为 NULL 或 "\0" 表示文件级注释，comment 为 NULL 清除注释。文件级注释要求根为表；根为 NULL 时会创建空表，序列/标量根不支持。整行注释需带标记和换行，行尾注释需带标记。成功返回 0，失败返回 1。'
 
 [functions.ini_find_comment]
 brief = '按 ini_find 的完整键名查找注释，未命中键时再按段名查找。没有注释返回 NULL。'
