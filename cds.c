@@ -16,7 +16,16 @@
 #define CONFC_IMPLEMENTATION
 #include "confc.h"
 
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
+
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+
 #ifndef _WIN32
 #define INPUT_IMPLEMENTATION
 #include "input.h"
 #endif
+
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"

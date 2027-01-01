@@ -2,7 +2,7 @@
 # 必须在仓库根目录运行 doxygen（Makefile 已保证）。
 PROJECT_NAME           = CDS
 OUTPUT_DIRECTORY       = build/docgen
-INPUT                  = arena.h confc.h darray.h input.h rbtree.h markuplang.h qjson.h
+INPUT                  = arena.h darray.h confc.h input.h rbtree.h markuplang.h qjson.h number.h passwd.h chttp.h
 FILE_PATTERNS          = *.h
 RECURSIVE              = NO
 

@@ -5,9 +5,9 @@
 [index]
 title = 'CDS 参考手册'
 chm_title = 'CDS Reference'
-lead = '一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。'
+lead = 'CDS v0.5.3 提供十个 C99 单头文件模块。可在一个 .c 文件中定义对应的实现宏，也可链接 libcds。'
 tips = [
-    '七个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
+    '十个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。',
     '一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。',
     '与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。',
 ]
@@ -68,9 +68,9 @@ tips = [
 
 [headers.markuplang]
 title = 'markuplang.h'
-chm_label = 'markuplang.h - HTML / XML parser'
-subtitle = 'HTML 文档和片段解析、XML 原地解析'
-lead = '从文件或内存构建 HTML 节点树，按源顺序保留文本、子元素和属性；另提供借用输入缓冲区的 XML 原地解析接口。'
+chm_label = 'markuplang.h - HTML / XML / Markdown'
+subtitle = 'HTML、Markdown 与 XML 解析'
+lead = '从 HTML 或 Markdown 文件或字符串构建 HTML 节点树，按源顺序保留文本、子元素和属性；另提供借用输入缓冲区的 XML 原地解析接口。'
 tips = [
     '直接使用时，在一个 .c 文件中定义 <code>MARKUPLANG_IMPLEMENTATION</code>。链接 libcds 时只需包含头文件。',
     '可定义 <code>MARKUPLANG_DEBUG_OUTPUT</code> 查看解析错误。输入按字节读取，支持 UTF-8 BOM。',
@@ -827,3 +827,556 @@ brief = '按 ini_find 的完整键名查找注释，未命中键时再按段名�
 
 [functions.ini_set_comment]
 brief = '复制注释到 INI 键或段。key 为 NULL 表示文件，comment 为 NULL 清除注释。成功返回 0，失败返回 1。'
+
+[functions.markdown_load_from]
+brief = '解析以 NUL 结尾的 Markdown 子集，返回独立 HTML 树。原始 HTML 保留为文本，失败返回 NULL，成功后调用 html_unload。'
+
+[headers.number]
+title = 'number.h'
+chm_label = 'number.h - integers'
+subtitle = '多字整数、固定宽度整数与模运算'
+lead = 'num_t 使用低字在前的补码。固定宽度类型分别提供 128、256 和 512 位运算。'
+tips = [
+    '定义 <code>NUMBER_IMPLEMENTATION</code> 启用实现。动态整数用 num_init 初始化，使用后调用 num_clear。',
+    '固定宽度加减乘按位宽取模，除法向零截断，右移按符号扩展。除零返回 1。',
+    '大端转换最多处理 512 字节。模运算前用 num_mod_init 初始化大于 1 的奇数模数。',
+]
+
+[headers.passwd]
+title = 'passwd.h'
+chm_label = 'passwd.h - encoding and cryptography'
+subtitle = '编码、摘要、认证加密与 TLS 密码算法'
+lead = '提供文本编码、二进制缓冲区处理、校验、随机数和 TLS 所需的密码算法。'
+tips = [
+    '定义 <code>PASSWD_IMPLEMENTATION</code> 启用实现。先包含 number.h 才能使用 P-256、ECDSA 和 RSA 接口。',
+    '二进制输入按字节计长。使用带长度的接口处理嵌入 NUL 的数据，按函数说明释放分配的缓冲区。',
+    'TLS 1.3 在不同方向和密钥阶段使用独立的记录状态。不要复用密钥与 nonce 的组合。',
+]
+
+[headers.chttp]
+title = 'chttp.h'
+chm_label = 'chttp.h - HTTP'
+subtitle = 'HTTP 消息、帧、客户端和服务器'
+lead = '消息解析和生成可独立使用。网络接口需要 POSIX.1-2008 和 pthread。'
+tips = [
+    '定义 <code>CHTTP_IMPLEMENTATION</code> 启用实现。HTTPS 依次包含 number.h、passwd.h、chttp.h。',
+    '指针方向标注 IN 表示输入，OUT 表示输出，IN OUT 表示同时读取和回填。解析切片通常借用输入。',
+    '客户端超时按毫秒计，-1 无限等待。HTTP 状态码包括 4xx 和 5xx，调用失败返回 0。',
+    '默认信任库来自系统 PEM 文件。仅支持部分 TLS 1.3 套件和 X.509 验证，不检查吊销状态。',
+]
+
+[macros.IN]
+brief = '输入指针标注，仅在 chttp.h 内有效。'
+
+[macros.OUT]
+brief = '输出指针标注，可与 IN 连用。'
+
+[macros.NUM_FIXED_MAX_WORDS]
+brief = '通用固定宽度接口最多接收 8 个 64 位字。'
+
+[macros.PASSWD_HAS_P256]
+brief = '先包含 number.h 时定义，可使用公钥算法。'
+
+[types.da_generic_t]
+brief = '供不同元素类型共用的动态数组头布局。'
+
+[types.num_t]
+brief = '低字在前的多字补码，空数组表示零。'
+
+[types.num_bn_t]
+brief = '大端转换和模运算使用的无符号整数，最多 128 个 32 位字。'
+
+[types.num_mod_t]
+brief = '保存模数及 Montgomery 运算预计算值。'
+
+[functions.num_init]
+brief = '初始化空整数，表示零。'
+
+[functions.num_set]
+brief = '将整数设为单个 unsigned long 的位模式。'
+
+[functions.num_copy]
+brief = '深复制 src 到 n，需要检查分配结果时使用 num_assign。'
+
+[functions.num_clear]
+brief = '释放整数的动态存储。'
+
+[functions.num_negative]
+brief = '对多字补码整数原地取负，必要时扩展一字。成功返回 0，分配失败返回 127。'
+
+[functions.num_complete]
+brief = '用符号位扩展到 n 个字，缩短长度返回 1。'
+
+[functions.num_align]
+brief = '对较短的操作数做符号扩展，使两个整数的字数相同。'
+
+[functions.num_mul_div]
+brief = 'divide 非零时做向零截断的除法，否则做乘法。结果写回 a。'
+
+[functions.num_and]
+brief = '按位与，结果写回 a。'
+
+[functions.num_or]
+brief = '按位或，结果写回 a。'
+
+[functions.num_not]
+brief = '按位取反，结果写回 a。'
+
+[functions.num_xor]
+brief = '按位异或，结果写回 a。'
+
+[functions.num_fixed_zero]
+brief = '检查 n 个字是否全部为零。'
+
+[functions.num_fixed_negative]
+brief = '检查最高字的符号位。'
+
+[functions.num_fixed_negate]
+brief = '在原宽度内对补码取负。'
+
+[functions.num_fixed_sub_ext]
+brief = '从扩展到 n+1 字的 a 中减去 b，要求 a 不小于 b。'
+
+[functions.num_bn_write_be]
+brief = '以大端顺序写出 x 的低 n 字节，n 不超过 512。'
+
+[functions.num_bn_sub]
+brief = '计算低 w 字的差，返回借位。'
+
+[functions.num_bn_is_zero]
+brief = '检查低 w 个 32 位字是否为零。'
+
+[functions.num_bn_select]
+brief = 'bit 为 1 时将 b 的低 w 字复制到 a。'
+
+[functions.num_mod_init]
+brief = '从大端奇数模数初始化上下文，成功返回 0，参数非法返回 1。'
+
+[functions.num_mod_valid]
+brief = '检查 a 是否大于零且小于模数。'
+
+[functions.num_mod_add]
+brief = '计算模加法，两个输入均须小于模数。'
+
+[functions.num_mod_sub]
+brief = '计算模减法，两个输入均须小于模数。'
+
+[functions.num_mont_decode]
+brief = '将 a 从 Montgomery 表示转换为普通表示。'
+
+[functions.num_mont_pow]
+brief = '在 Montgomery 域中求幂，指数取 e 的低 bits 位。'
+
+[functions.num_mont_inv_prime]
+brief = '在素数模数下求逆，零映射为零。'
+
+[types.pas_cipher_type_t]
+brief = '内置 AES-GCM 算法的类型标记。'
+
+[types.pas_cipher_func_t]
+brief = '认证加解密回调。返回分配的缓冲区，失败返回 NULL。'
+
+[types.pas_cipher_algorithm_t]
+brief = '只读算法描述，包含密钥长度和加解密回调。'
+
+[types.pas_cipher_t]
+brief = '保存算法和密钥副本，用完调用 pas_cipher_clear。'
+
+[types.pas_tls13_suite_t]
+brief = '绑定记录算法和握手摘要的 TLS 1.3 套件。'
+
+[types.pas_tls13_keys_t]
+brief = '单个方向和密钥阶段的 TLS 记录状态。'
+
+[functions.pas_cipher_init]
+brief = '检查密钥长度并复制密钥，成功返回 1，失败返回 0。'
+
+[functions.pas_cipher_clear]
+brief = '清除上下文中的密钥和算法引用。'
+
+[functions.pas_random]
+brief = '填充随机字节。返回 -1 表示使用了弱随机源，密钥生成应使用 pas_random_secure。'
+
+[functions.pas_hmac_sha1]
+brief = '计算 HMAC-SHA1，输出 20 字节。'
+
+[functions.pas_hmac_sha256]
+brief = '计算 HMAC-SHA256，输出 32 字节。'
+
+[functions.pas_hkdf_extract]
+brief = '使用 SHA-256 提取 32 字节伪随机密钥。'
+
+[functions.pas_hkdf_expand]
+brief = '使用 SHA-256 扩展密钥材料，最多输出 8160 字节。'
+
+[functions.pas_tls13_expand_label_ex]
+brief = '用指定 TLS 套件执行 HKDF-Expand-Label，自动添加 tls13 前缀。'
+
+[functions.pas_tls13_derive_secret_ex]
+brief = '用指定套件对握手转录求摘要并派生密钥。'
+
+[functions.pas_tls13_derive_secret]
+brief = '对握手转录求 SHA-256 摘要并派生密钥。'
+
+[functions.pas_tls13_keys]
+brief = '按 AES-128-GCM 和 SHA-256 初始化单向记录状态。'
+
+[functions.pas_tls13_encode]
+brief = '加密 TLS 1.3 记录，返回的缓冲区由调用者释放。'
+
+[functions.pas_tls13_decode]
+brief = '验证并解密 TLS 1.3 记录，失败返回 NULL。成功后调用者释放明文。'
+
+[functions.pas_p256_keygen]
+brief = '生成新的 P-256 私钥和未压缩公钥。'
+
+[functions.pas_p256_ecdh]
+brief = '使用本地私钥和对端公钥计算 32 字节共享秘密。'
+
+[types.chttp_str_t]
+brief = '指针与字节长度组成的切片，不要求末尾有 NUL。'
+
+[types.chttp_header_t]
+brief = '一对 HTTP 头字段名和值。'
+
+[types.chttp_frame_t]
+brief = 'HTTP/2 单帧信息，切片借用输入数据。'
+
+[types.chttp_t]
+brief = '请求或响应消息。自动分配的 headers 由调用者释放。'
+
+[types.chttp_address_t]
+brief = '自带主机名或数字地址存储的端点，IPv6 不含方括号。'
+
+[types.chttp_client_t]
+brief = '目标地址、HTTPS 开关及可选证书搜索回调。'
+
+[types.chttp_cert_search_func]
+brief = '按目标选择 PEM 信任库，成功返回 0 并提供借用的路径。'
+
+[functions.chttp_default_cert_search]
+brief = '查找系统中首个可读的 PEM 信任库，找不到返回 1。'
+
+[functions.chttp_verify_certificate]
+brief = '验证单张 DER 证书的主机名和信任关系。file 为 NULL 时使用系统信任库，通过返回 0。'
+
+[functions.chttp_client_head]
+brief = '读取最终响应头后返回状态码，失败返回 0。超时按毫秒计，-1 无限等待。'
+
+[functions.chttp_client_get]
+brief = '返回状态码和二进制正文，正文按 body.len 读取并由调用者释放。失败返回 0，-1 表示无限等待。'
+
+[types.chttp_server_handler_func]
+brief = '按请求目标提供借用的响应正文，返回非零时服务器发送 500。'
+
+[types.chttp_server_rule_t]
+brief = '将请求目标与处理回调关联。'
+
+[types.chttp_tls_config_t]
+brief = '服务器的 DER 证书、P-256 私钥、可选 SNI 名称和套件。'
+
+[types.chttp_server_t]
+brief = '服务器主机名限制、路由、静态文件目录与 TLS 配置。运行期间保持只读。'
+
+[types.num128_t]
+brief = '128 位补码整数，低字在前。'
+
+[functions.num128_add]
+brief = '在指定宽度内执行加法，结果写回 a。'
+
+[functions.num128_sub]
+brief = '在指定宽度内执行减法，结果写回 a。'
+
+[functions.num128_mul]
+brief = '在指定宽度内执行乘法，结果写回 a。'
+
+[functions.num128_div]
+brief = '在指定宽度内执行向零截断的除法，结果写回 a。除零返回 1。'
+
+[functions.num128_left]
+brief = '在指定宽度内执行左移，结果写回 a。'
+
+[functions.num128_right]
+brief = '在指定宽度内执行算术右移，结果写回 a。'
+
+[types.num256_t]
+brief = '256 位补码整数，低字在前。'
+
+[functions.num256_add]
+brief = '在指定宽度内执行加法，结果写回 a。'
+
+[functions.num256_sub]
+brief = '在指定宽度内执行减法，结果写回 a。'
+
+[functions.num256_mul]
+brief = '在指定宽度内执行乘法，结果写回 a。'
+
+[functions.num256_div]
+brief = '在指定宽度内执行向零截断的除法，结果写回 a。除零返回 1。'
+
+[functions.num256_left]
+brief = '在指定宽度内执行左移，结果写回 a。'
+
+[functions.num256_right]
+brief = '在指定宽度内执行算术右移，结果写回 a。'
+
+[types.num512_t]
+brief = '512 位补码整数，低字在前。'
+
+[functions.num512_add]
+brief = '在指定宽度内执行加法，结果写回 a。'
+
+[functions.num512_sub]
+brief = '在指定宽度内执行减法，结果写回 a。'
+
+[functions.num512_mul]
+brief = '在指定宽度内执行乘法，结果写回 a。'
+
+[functions.num512_div]
+brief = '在指定宽度内执行向零截断的除法，结果写回 a。除零返回 1。'
+
+[functions.num512_left]
+brief = '在指定宽度内执行左移，结果写回 a。'
+
+[functions.num512_right]
+brief = '在指定宽度内执行算术右移，结果写回 a。'
+
+[functions.num_fixed_add]
+brief = '在指定宽度内执行加法，结果写回 a。'
+
+[functions.num_fixed_sub]
+brief = '在指定宽度内执行减法，结果写回 a。'
+
+[functions.num_fixed_mul]
+brief = '在指定宽度内执行乘法，结果写回 a。'
+
+[functions.num_fixed_div]
+brief = '在指定宽度内执行向零截断的除法，结果写回 a。除零返回 1。'
+
+[functions.num_fixed_left]
+brief = '在指定宽度内执行左移，结果写回 a。'
+
+[functions.num_fixed_right]
+brief = '在指定宽度内执行算术右移，结果写回 a。'
+
+[functions.num_add]
+brief = '执行加法，结果写回 a。'
+
+[functions.num_add_u]
+brief = '以无符号单字为右操作数执行加法，结果写回 a。'
+
+[functions.num_sub]
+brief = '执行减法，结果写回 a。'
+
+[functions.num_sub_u]
+brief = '以无符号单字为右操作数执行减法，结果写回 a。'
+
+[functions.num_mul]
+brief = '执行乘法，结果写回 a。'
+
+[functions.num_mul_u]
+brief = '以无符号单字为右操作数执行乘法，结果写回 a。'
+
+[functions.num_div]
+brief = '执行向零截断的除法，结果写回 a。除零返回 1。'
+
+[functions.num_div_u]
+brief = '以无符号单字为右操作数执行向零截断的除法，结果写回 a。'
+
+[functions.num_left]
+brief = '执行左移，结果写回 a。'
+
+[functions.num_right]
+brief = '执行算术右移，结果写回 a。'
+
+[functions.num_fixed_left_bits]
+brief = '左移 1 到 63 位。'
+
+[functions.num_fixed_left_bits_scalar]
+brief = '标量左移 1 到 63 位。'
+
+[functions.num_fixed_right_bits]
+brief = '右移 1 到 63 位。'
+
+[functions.num_fixed_right_bits_scalar]
+brief = '标量右移 1 到 63 位。'
+
+[functions.pas_hex_encode]
+brief = '编码 HEX 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_hex_decode]
+brief = '解码 HEX 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base32_encode]
+brief = '编码 BASE32 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base32_decode]
+brief = '解码 BASE32 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64_encode]
+brief = '编码 BASE64 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64_encode_ex]
+brief = '编码 BASE64 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64_decode]
+brief = '解码 BASE64 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64_decode_ex]
+brief = '解码 BASE64 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64url_encode]
+brief = '编码 BASE64URL 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64url_encode_ex]
+brief = '编码 BASE64URL 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64url_decode]
+brief = '解码 BASE64URL 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64url_decode_ex]
+brief = '解码 BASE64URL 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_base64url_check]
+brief = '检查 BASE64URL 数据。格式合法返回 1。'
+
+[functions.pas_url_encode]
+brief = '编码 URL 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_url_encode_ex]
+brief = '编码 URL 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_url_decode]
+brief = '解码 URL 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_url_decode_ex]
+brief = '解码 URL 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_url_check]
+brief = '检查 URL 数据。格式合法返回 1。'
+
+[functions.pas_pem_encode]
+brief = '编码 PEM 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_pem_encode_ex]
+brief = '编码 PEM 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_pem_decode]
+brief = '解码 PEM 数据。输入以 NUL 结尾。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_pem_decode_ex]
+brief = '解码 PEM 数据。按字节长度处理二进制输入。返回值由调用者释放，失败返回 NULL。'
+
+[functions.pas_pem_check]
+brief = '检查 PEM 数据。格式合法返回 1。'
+
+[functions.pas_aes_encode]
+brief = '使用 AES-GCM 加密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_aes_encode_ex]
+brief = '使用 AES-GCM 加密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_aes_decode]
+brief = '使用 AES-GCM 解密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_aes_decode_ex]
+brief = '使用 AES-GCM 解密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_aes_check]
+brief = '使用 AES-GCM 验证认证标签。成功返回 1。'
+
+[functions.pas_aes_check_ex]
+brief = '使用 AES-GCM 验证认证标签。成功返回 1。'
+
+[functions.pas_cipher_encode]
+brief = '使用已初始化的上下文加密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_cipher_decode]
+brief = '使用已初始化的上下文解密。返回缓冲区由调用者释放，失败返回 NULL。'
+
+[functions.pas_aes128_cbc_encode]
+brief = '使用 AES-128-CBC 加密整块数据。'
+
+[functions.pas_aes128_cbc_decode]
+brief = '使用 AES-128-CBC 解密整块数据。'
+
+[functions.pas_md5]
+brief = '计算 MD5 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_md5_check]
+brief = '比较 MD5 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_sha1]
+brief = '计算 SHA1 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_sha1_check]
+brief = '比较 SHA1 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_sha224]
+brief = '计算 SHA224 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_sha224_check]
+brief = '比较 SHA224 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_sha256]
+brief = '计算 SHA256 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_sha256_check]
+brief = '比较 SHA256 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_sha384]
+brief = '计算 SHA384 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_sha384_check]
+brief = '比较 SHA384 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_sha512]
+brief = '计算 SHA512 摘要，返回小写十六进制字符串，由调用者释放。'
+
+[functions.pas_sha512_check]
+brief = '比较 SHA512 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_crc16]
+brief = '计算 CRC16 校验值。'
+
+[functions.pas_crc16_check]
+brief = '比较 CRC16 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_crc32]
+brief = '计算 CRC32 校验值。'
+
+[functions.pas_crc32_check]
+brief = '比较 CRC32 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_crc32c]
+brief = '计算 CRC32C 校验值。'
+
+[functions.pas_crc32c_check]
+brief = '比较 CRC32C 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_crc64]
+brief = '计算 CRC64 校验值。'
+
+[functions.pas_crc64_check]
+brief = '比较 CRC64 结果和 expected，匹配返回 1，否则返回 0。'
+
+[functions.pas_ecdsa_sha256_sign]
+brief = '使用 ECDSA-SHA256 签名。成功返回 1，失败返回 0。'
+
+[functions.pas_ecdsa_sha256_verify]
+brief = '使用 ECDSA-SHA256 验证签名。成功返回 1，失败返回 0。'
+
+[functions.pas_rsa_pss_sha256_sign]
+brief = '使用 RSA-PSS-SHA256 签名。成功返回 1，失败返回 0。'
+
+[functions.pas_rsa_pss_sha256_verify]
+brief = '使用 RSA-PSS-SHA256 验证签名。成功返回 1，失败返回 0。'
+
+[functions.pas_rsa_pkcs1_sha256_sign]
+brief = '使用 RSA-PKCS1-SHA256 签名。成功返回 1，失败返回 0。'
+
+[functions.pas_rsa_pkcs1_sha256_verify]
+brief = '使用 RSA-PKCS1-SHA256 验证签名。成功返回 1，失败返回 0。'
+
+[functions.pas_tls13_keys_ex]
+brief = '按指定 TLS 1.3 套件和流量密钥初始化单向记录状态。收发方向和不同密钥阶段分别初始化。'

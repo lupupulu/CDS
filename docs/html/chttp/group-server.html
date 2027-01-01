@@ -1,0 +1,12 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>server</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / 服务器</div>
+<h1>服务器</h1>
+<p class="lead">本组共 7 个符号。</p>
+<table class="symbol-table"><tr><th>名称</th><th>类型</th><th>说明</th></tr><tr><td><a href="chttp_server_handler_func.html">chttp_server_handler_func</a></td><td>类型别名</td><td>按请求目标提供借用的响应正文，返回非零时服务器发送 500。</td></tr><tr><td><a href="chttp_server_rule_t.html">chttp_server_rule_t</a></td><td>结构体</td><td>将请求目标与处理回调关联。</td></tr><tr><td><a href="chttp_tls_config_t.html">chttp_tls_config_t</a></td><td>结构体</td><td>服务器的 DER 证书、P-256 私钥、可选 SNI 名称和套件。</td></tr><tr><td><a href="chttp_server_t.html">chttp_server_t</a></td><td>结构体</td><td>服务器主机名限制、路由、静态文件目录与 TLS 配置。运行期间保持只读。</td></tr><tr><td><a href="chttp_server_start.html">chttp_server_start</a></td><td>函数</td><td>POSIX.1-2008、-pthread。启动成功返回 0，失败返回 1。address 为 NULL 时 监听通配地址。配置在运行期间须保持有效且只读。host_cnt 为 0 不限制 主机名。按顺序匹配路径或含查询串的目标，未命中时从 root 查找文件。 GET/HEAD 共用回调，传入路径和查询串。HTTP/1.1 单次请求；HTTP/2 支持明文连接前言或 TLS ALPN h2，同一连接顺序处理请求。</td></tr><tr><td><a href="chttp_server_run.html">chttp_server_run</a></td><td>函数</td><td>阻塞版本，其他线程成功停止服务后返回 0，启动失败返回 1。</td></tr><tr><td><a href="chttp_server_stop.html">chttp_server_stop</a></td><td>函数</td><td>使用启动时的配置地址取消并回收工作线程，完成返回 0。 未运行、正在停止或从自身工作线程调用返回 1。不能在信号处理函数中调用。</td></tr></table>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a></div>
+</body></html>

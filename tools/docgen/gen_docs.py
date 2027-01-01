@@ -64,12 +64,42 @@ PAGES = [
     {
         "key": "markuplang",
         "file": "markuplang.h",
-        "groups": [("api", "", ("html_", "HTML_"))],
+        "groups": [("html", "HTML", ("html_", "HTML_")),
+                   ("xml", "XML", ("xml_", "XML_")),
+                   ("markdown", "Markdown", ("markdown_",))],
     },
     {
         "key": "qjson",
         "file": "qjson.h",
         "groups": [("api", "", ("qjson_",))],
+    },
+    {
+        "key": "number",
+        "file": "number.h",
+        "groups": [
+            ("integer", "多字整数", ("num_t",)),
+            ("fixed", "固定宽度整数", ("num_fixed_", "num128", "num256", "num512", "NUM_FIXED_")),
+            ("mod", "大端读写与模运算", ("num_bn_", "num_mod_", "num_mont_")),
+        ],
+    },
+    {
+        "key": "passwd",
+        "file": "passwd.h",
+        "groups": [
+            ("api", "编码、摘要和随机数", ()),
+            ("cipher", "加密与认证", ("pas_cipher", "pas_aes", "pas_gcm")),
+            ("tls", "TLS 与公钥算法", ("pas_tls", "pas_p256", "pas_ecdsa", "pas_rsa")),
+        ],
+    },
+    {
+        "key": "chttp",
+        "file": "chttp.h",
+        "groups": [
+            ("message", "消息与帧", ()),
+            ("client", "地址、证书与客户端", ("chttp_address", "chttp_parse_address", "chttp_format_address",
+                "chttp_resolve", "chttp_verify", "chttp_cert", "chttp_default", "chttp_client")),
+            ("server", "服务器", ("chttp_server", "chttp_tls")),
+        ],
     },
 ]
 
@@ -552,6 +582,9 @@ def collect_page(xml_dir, file_refid, page, notes, header_path):
         if not name or "::" in name or name in struct_names:
             continue
         location = compound.find("location")
+        # 多个头文件含同名内嵌结构时，Doxygen 会共用同一个定义。
+        if location is not None and Path(location.get("file", "")).name != page["file"]:
+            continue
         line = int(location.get("line")) if location is not None else 0
         if line and line >= impl_line:
             continue
@@ -1123,7 +1156,7 @@ def function_brief(item, notes, source_lines):
         return "<p>%s</p>" % note
     location = member.find("location")
     if location is not None:
-        comment = preceding_comment(source_lines, int(location.get("line")))
+        comment = preceding_comment(source_lines, member_line(member))
         if comment:
             return "<p>%s</p>" % e(comment)
     return ""
@@ -1481,14 +1514,25 @@ QUICKSTART = """\
 #define QJSON_IMPLEMENTATION
 #include "qjson.h"
 
-#define CONFC_IMPLEMENTATION
-#include "confc.h"
-
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
 
+#define CONFC_IMPLEMENTATION
+#include "confc.h"
+
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
+
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+
+#ifndef _WIN32
 #define INPUT_IMPLEMENTATION
 #include "input.h"
+#endif
+
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"
 """
 
 

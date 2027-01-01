@@ -1,0 +1,18 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_client_get</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-client.html">地址、证书与客户端</a> / chttp_client_get</div>
+<h1>chttp_client_get</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a> · 定义于 <code>chttp.h:116</code></p>
+<p>返回状态码和二进制正文，正文按 body.len 读取并由调用者释放。失败返回 0，-1 表示无限等待。</p>
+<pre class="language-c"><code>int chttp_client_get(
+    IN const chttp_client_t *client,
+    IN const char *target,
+    OUT chttp_str_t *body,
+    long timeout_ms
+);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a></div>
+</body></html>

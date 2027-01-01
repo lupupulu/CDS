@@ -9,6 +9,13 @@ struct{\
     size_t size,real;\
 }
 
+/* 不同元素类型的数组头布局一致，用 memcpy 避免结构体别名冲突。 */
+typedef struct {
+    void *arr;
+    size_t size;
+    size_t real;
+} da_generic_t;
+
 int da_init(void *array);
 int da_add(size_t tp_size,void *array,const void *buf);
 int da_add_range(size_t tp_size,void *array,const void *buf,size_t n);
@@ -37,13 +44,6 @@ int da_clear(void *array);
 #else
 #define da_log_err(...) ((void)0)
 #endif
-
-/* 不同元素类型的数组头布局一致，用 memcpy 避免结构体别名冲突。 */
-typedef struct {
-    void *arr;
-    size_t size;
-    size_t real;
-} da_generic_t;
 
 int da_init(void *array){
     memset(array,0,sizeof(da_generic_t));

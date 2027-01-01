@@ -1,0 +1,29 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_tls_config_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-server.html">服务器</a> / chttp_tls_config_t</div>
+<h1>chttp_tls_config_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-server.html">服务器</a> · 定义于 <code>chttp.h:128</code></p>
+<p>服务器的 DER 证书、P-256 私钥、可选 SNI 名称和套件。</p>
+<pre class="language-c"><code>typedef struct chttp_tls_config_t {
+    chttp_str_t certificate;
+    unsigned char private_key;
+    const char *server_name;  /* SNI 精确匹配，NULL 为默认项 */
+    const struct pas_tls13_suite_t *suite;  /* NULL 使用 AES-128-GCM/SHA-256 */
+} chttp_tls_config_t;</code></pre>
+<h2>成员</h2>
+<h3>certificate</h3>
+<p class="member-type"><code>chttp_str_t</code></p>
+<h3>private_key</h3>
+<p class="member-type"><code>unsigned char</code></p>
+<h3>server_name</h3>
+<p class="member-type"><code>const char *</code></p>
+<p>SNI 精确匹配，NULL 为默认项</p>
+<h3>suite</h3>
+<p class="member-type"><code>const struct pas_tls13_suite_t *</code></p>
+<p>NULL 使用 AES-128-GCM/SHA-256</p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-server.html">服务器</a></div>
+</body></html>

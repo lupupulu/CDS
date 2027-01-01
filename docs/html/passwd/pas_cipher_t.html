@@ -1,0 +1,21 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>pas_cipher_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../passwd.html">passwd.h</a> / <a href="group-cipher.html">加密与认证</a> / pas_cipher_t</div>
+<h1>pas_cipher_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../passwd.html">passwd.h</a> · <a href="group-cipher.html">加密与认证</a> · 定义于 <code>passwd.h:101</code></p>
+<p>保存算法和密钥副本，用完调用 pas_cipher_clear。</p>
+<pre class="language-c"><code>typedef struct pas_cipher_t {
+    const pas_cipher_algorithm_t *algorithm;
+    unsigned char key;
+} pas_cipher_t;</code></pre>
+<h2>成员</h2>
+<h3>algorithm</h3>
+<p class="member-type"><code>const pas_cipher_algorithm_t *</code></p>
+<h3>key</h3>
+<p class="member-type"><code>unsigned char</code></p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../passwd.html">passwd.h</a> · <a href="group-cipher.html">加密与认证</a></div>
+</body></html>

@@ -1,0 +1,56 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_t</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-message.html">消息与帧</a> / chttp_t</div>
+<h1>chttp_t</h1>
+<p class="meta"><span class="kind">结构体</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-message.html">消息与帧</a> · 定义于 <code>chttp.h:30</code></p>
+<p>请求或响应消息。自动分配的 headers 由调用者释放。</p>
+<pre class="language-c"><code>typedef struct chttp_t {
+    chttp_str_t method;
+    chttp_str_t request_target;
+    chttp_str_t http;
+    int version_major;
+    int version_minor;
+    chttp_header_t *headers;
+    size_t header_count;
+    size_t header_count_real;  /* headers 的元素容量，传入 0 时自动分配 */
+    const unsigned char *body;
+    size_t body_len;
+    int response;  /* 正数为响应，负数为请求，0 自动判断 */
+    int status_code;
+    chttp_str_t reason_phrase;
+} chttp_t;</code></pre>
+<h2>成员</h2>
+<h3>method</h3>
+<p class="member-type"><code>chttp_str_t</code></p>
+<h3>request_target</h3>
+<p class="member-type"><code>chttp_str_t</code></p>
+<h3>http</h3>
+<p class="member-type"><code>chttp_str_t</code></p>
+<h3>version_major</h3>
+<p class="member-type"><code>int</code></p>
+<h3>version_minor</h3>
+<p class="member-type"><code>int</code></p>
+<h3>headers</h3>
+<p class="member-type"><code>chttp_header_t *</code></p>
+<h3>header_count</h3>
+<p class="member-type"><code>size_t</code></p>
+<h3>header_count_real</h3>
+<p class="member-type"><code>size_t</code></p>
+<p>headers 的元素容量，传入 0 时自动分配</p>
+<h3>body</h3>
+<p class="member-type"><code>const unsigned char *</code></p>
+<h3>body_len</h3>
+<p class="member-type"><code>size_t</code></p>
+<h3>response</h3>
+<p class="member-type"><code>int</code></p>
+<p>正数为响应，负数为请求，0 自动判断</p>
+<h3>status_code</h3>
+<p class="member-type"><code>int</code></p>
+<h3>reason_phrase</h3>
+<p class="member-type"><code>chttp_str_t</code></p>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-message.html">消息与帧</a></div>
+</body></html>

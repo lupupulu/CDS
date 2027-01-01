@@ -1,0 +1,20 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>pas_tls13_expand_label</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../passwd.html">passwd.h</a> / <a href="group-tls.html">TLS 与公钥算法</a> / pas_tls13_expand_label</div>
+<h1>pas_tls13_expand_label</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../passwd.html">passwd.h</a> · <a href="group-tls.html">TLS 与公钥算法</a> · 定义于 <code>passwd.h:140</code></p>
+<p>label 自动加上 "tls13 "。derive_secret 接收完整握手转录字节并在内部哈希。</p>
+<pre class="language-c"><code>int pas_tls13_expand_label(
+    const unsigned char secret,
+    const char *label,
+    const void *ctx,
+    size_t n,
+    unsigned char *out,
+    size_t len
+);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../passwd.html">passwd.h</a> · <a href="group-tls.html">TLS 与公钥算法</a></div>
+</body></html>

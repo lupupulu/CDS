@@ -5,9 +5,9 @@
 <link rel="stylesheet" href="style.css">
 </head><body>
 <h1>CDS 参考手册</h1>
-<p class="lead">一组单头文件形式的 C99 工具库：包含头文件，并在一个 .c 文件里定义对应的实现宏即可使用，不需要额外编译或链接目标文件。</p>
+<p class="lead">CDS v0.5.3 提供十个 C99 单头文件模块。可在一个 .c 文件中定义对应的实现宏，也可链接 libcds。</p>
 <ul class="tips">
-<li>七个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
+<li>十个头文件都是单头文件：<code>#ifndef</code> 守卫 + <code>#define XXX_IMPLEMENTATION</code> 包住实现。</li>
 <li>一个程序只在一个 .c 文件里定义实现宏；同一个头文件被多个 .c 包含也不会重复定义。</li>
 <li>与 <code>darray.h</code> 同用时，仍然要在同一个 .c 里定义 <code>DARRAY_IMPLEMENTATION</code>，否则 <code>da_*</code> 没有实现（链接错误）。</li>
 </ul>
@@ -15,11 +15,14 @@
 <table class="symbol-table"><tr><th>头文件</th><th>内容</th><th>规模</th></tr>
 <tr><td><a href="confc.html">confc.h</a></td><td>INI / TOML / YAML / JSON / XML 配置解析</td><td>49 个类型 · 77 个函数 · 25 个宏</td></tr>
 <tr><td><a href="arena.html">arena.h</a></td><td>分块内存池</td><td>2 个类型 · 6 个函数</td></tr>
-<tr><td><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>14 个函数 · 1 个宏</td></tr>
+<tr><td><a href="darray.html">darray.h</a></td><td>泛型动态数组</td><td>1 个类型 · 14 个函数 · 1 个宏</td></tr>
 <tr><td><a href="input.html">input.h</a></td><td>终端行输入与按键处理</td><td>3 个类型 · 22 个函数 · 2 个宏</td></tr>
 <tr><td><a href="rbtree.html">rbtree.h</a></td><td>红黑树</td><td>3 个类型 · 7 个函数 · 1 个宏</td></tr>
-<tr><td><a href="markuplang.html">markuplang.h</a></td><td>HTML 文档和片段解析、XML 原地解析</td><td>10 个类型 · 11 个函数</td></tr>
+<tr><td><a href="markuplang.html">markuplang.h</a></td><td>HTML、Markdown 与 XML 解析</td><td>10 个类型 · 13 个函数</td></tr>
 <tr><td><a href="qjson.html">qjson.h</a></td><td>原地解析 JSON</td><td>10 个类型 · 7 个函数</td></tr>
+<tr><td><a href="number.html">number.h</a></td><td>多字整数、固定宽度整数与模运算</td><td>6 个类型 · 75 个函数 · 1 个宏</td></tr>
+<tr><td><a href="passwd.html">passwd.h</a></td><td>编码、摘要、认证加密与 TLS 密码算法</td><td>6 个类型 · 80 个函数 · 1 个宏</td></tr>
+<tr><td><a href="chttp.html">chttp.h</a></td><td>HTTP 消息、帧、客户端和服务器</td><td>11 个类型 · 18 个函数 · 2 个宏</td></tr>
 </table>
 <h2>快速开始</h2>
 <pre class="language-c"><code>/* 只在一个 .c 文件里定义实现 */
@@ -35,14 +38,25 @@
 #define QJSON_IMPLEMENTATION
 #include "qjson.h"
 
-#define CONFC_IMPLEMENTATION
-#include "confc.h"
-
 #define MARKUPLANG_IMPLEMENTATION
 #include "markuplang.h"
 
+#define CONFC_IMPLEMENTATION
+#include "confc.h"
+
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
+
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+
+#ifndef _WIN32
 #define INPUT_IMPLEMENTATION
 #include "input.h"
+#endif
+
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"
 </code></pre>
 <p>其它源文件只需要 <code>#include</code> 对应的头文件；实现宏只能在一个 .c 文件里定义。</p>
 <div class="footer">由 tools/docgen/gen_docs.py 生成；打开任意函数或结构体页面查看详情。</div>

@@ -7,7 +7,7 @@ LDFLAGS  ?=
 LDLIBS   ?=
 ARFLAGS  := rcs
 
-HEADERS := arena.h confc.h darray.h input.h rbtree.h markuplang.h qjson.h
+HEADERS := arena.h confc.h darray.h input.h rbtree.h markuplang.h qjson.h number.h passwd.h chttp.h
 LIB_OBJ := build/obj/cds.o
 WIN_DIR := build/windows
 WIN_OBJ := $(WIN_DIR)/cds.o
@@ -55,13 +55,13 @@ static: libcds.a
 shared: libcds.so
 
 $(LIB_OBJ): cds.c $(HEADERS) Makefile | build/obj
-	$(CC) $(CPPFLAGS) -std=c99 -fPIC -I. $(CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) -std=c99 -D_POSIX_C_SOURCE=200809L -pthread -fPIC -I. $(CFLAGS) -c $< -o $@
 
 libcds.a: $(LIB_OBJ)
 	$(AR) $(ARFLAGS) $@ $<
 
 libcds.so: $(LIB_OBJ)
-	$(CC) $(LDFLAGS) -shared -o $@ $< $(LDLIBS)
+	$(CC) $(LDFLAGS) -pthread -shared -o $@ $< $(LDLIBS)
 endif
 
 windows: windows-static windows-shared
@@ -76,7 +76,7 @@ $(WIN_A): $(WIN_OBJ)
 
 # 一次链接同时生成 DLL 和导入库，任一缺失时都重新链接。
 $(WIN_DLL) $(WIN_IMPLIB) &: $(WIN_OBJ)
-	$(WIN_CC) $(LDFLAGS) -shared -Wl,--export-all-symbols,--out-implib,$(WIN_IMPLIB) -o $(WIN_DLL) $< $(LDLIBS)
+	$(WIN_CC) $(LDFLAGS) -shared -Wl,--export-all-symbols,--out-implib,$(WIN_IMPLIB) -o $(WIN_DLL) $< -lbcrypt $(LDLIBS)
 
 build/obj $(WIN_DIR): | build
 build build/obj $(WIN_DIR):

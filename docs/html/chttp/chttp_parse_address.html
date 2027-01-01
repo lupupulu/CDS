@@ -1,0 +1,17 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_parse_address</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-client.html">地址、证书与客户端</a> / chttp_parse_address</div>
+<h1>chttp_parse_address</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a> · 定义于 <code>chttp.h:85</code></p>
+<p>裸 IPv6 使用默认端口，显式端口写作 [IPv6]:port。失败返回 1，保留输出。</p>
+<pre class="language-c"><code>int chttp_parse_address(
+    OUT chttp_address_t *out,
+    IN const char *text,
+    unsigned short default_port
+);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a></div>
+</body></html>

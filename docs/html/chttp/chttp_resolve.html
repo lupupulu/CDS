@@ -1,0 +1,18 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_resolve</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-client.html">地址、证书与客户端</a> / chttp_resolve</div>
+<h1>chttp_resolve</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a> · 定义于 <code>chttp.h:91</code></p>
+<p>按系统顺序返回 IPv4/IPv6 数字地址，保留端口，调用者 free(*out)。 超时单位毫秒，-1 无限等待。成功返回 0，失败返回 1 且保留输出。</p>
+<pre class="language-c"><code>int chttp_resolve(
+    OUT chttp_address_t **out,
+    OUT size_t *count,
+    IN const chttp_address_t *address,
+    long timeout_ms
+);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-client.html">地址、证书与客户端</a></div>
+</body></html>

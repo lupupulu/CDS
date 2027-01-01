@@ -1,0 +1,13 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+<html lang="zh-CN"><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<title>chttp_generate_message</title>
+<link rel="stylesheet" href="../style.css">
+</head><body>
+<div class="breadcrumb"><a href="../index.html">CDS 参考手册</a> / <a href="../chttp.html">chttp.h</a> / <a href="group-message.html">消息与帧</a> / chttp_generate_message</div>
+<h1>chttp_generate_message</h1>
+<p class="meta"><span class="kind">函数</span> · <a href="../chttp.html">chttp.h</a> · <a href="group-message.html">消息与帧</a> · 定义于 <code>chttp.h:72</code></p>
+<p>response 为 0 时按 status_code 非零判断响应。buf-&gt;data 必须指向 与输入不重叠的可写内存，buf-&gt;len 传入容量（含末尾 NUL）。 data 为 NULL 时只测长。成功返回 0，回填不含末尾 NUL 的消息长度。 消息无效或容量不足返回 1，保持缓冲区和 len 不变。</p>
+<pre class="language-c"><code>int chttp_generate_message(IN OUT chttp_str_t *buf, IN chttp_t *in);</code></pre>
+<div class="footer"><a href="../index.html">CDS 参考手册</a> · <a href="../chttp.html">chttp.h</a> · <a href="group-message.html">消息与帧</a></div>
+</body></html>
