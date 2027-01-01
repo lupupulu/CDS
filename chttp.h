@@ -49,6 +49,34 @@ int chttp_generate_message(chttp_str_t *buf,chttp_t *in);
  * 仅对本函数返回的消息调用 free((void *)msg.data)，解析切片借用输入。 */
 chttp_str_t chttp_create_message(chttp_t *in);
 
+/* 回调可并发执行。返回 0 并提供借用的正文，非零返回 500。
+ * 正文须在发送完成前有效，可引用本次目标或静态数据。
+ * 保持延迟取消模式，在取消点前用 pthread_cleanup_push 登记自有资源。 */
+typedef int(*chttp_server_handler_func)(chttp_str_t *out,chttp_str_t request_target);
+typedef struct {
+    chttp_str_t request_target;
+    chttp_server_handler_func handler;
+}chttp_server_rule_t;
+
+typedef struct {
+    const char **host;
+    size_t host_cnt;
+    chttp_server_rule_t *rules;
+    size_t rule_cnt;
+    const char *root;
+}chttp_server_t;
+
+/* POSIX.1-2008、-pthread。启动成功返回 0，失败返回 1。address 为 NULL 时
+ * 监听通配地址。配置在运行期间须保持有效且只读。host_cnt 为 0 不限制
+ * 主机名。按顺序匹配路径或含查询串的目标，未命中时从 root 查找文件。
+ * 每连接仅处理一次 HTTP/1.1 GET 或 HEAD，回调收到路径和查询串。 */
+int chttp_server_start(const chttp_server_t *server,const char *address,unsigned short port);
+/* 阻塞版本，其他线程成功停止服务后返回 0，启动失败返回 1。 */
+int chttp_server_run(const chttp_server_t *server,const char *address,unsigned short port);
+/* 使用启动时的配置地址取消并回收工作线程，完成返回 0。
+ * 未运行、正在停止或从自身工作线程调用返回 1。不能在信号处理函数中调用。 */
+int chttp_server_stop(const chttp_server_t *server);
+
 #ifdef CHTTP_IMPLEMENTATION
 
 #include <stdlib.h>
@@ -382,6 +410,678 @@ chttp_str_t chttp_create_message(chttp_t *in){
     chttp_write_message(buf,in);
     return (chttp_str_t){buf,need-1};
 }
+
+/* 纯 C99 解析器不依赖 socket 和 pthread。 */
+#if defined(_POSIX_C_SOURCE)&&_POSIX_C_SOURCE>=200809L
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <pthread.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+#define CHTTP_HEADER_LIMIT 16384
+
+typedef struct {
+    int fd;
+    int file;
+    chttp_header_t *headers;
+}chttp_connection_t;
+
+typedef struct chttp_listener_t {
+    struct chttp_listener_t *next;
+    pthread_t workers[4];
+    size_t count;
+    int stopping;
+    int *done;
+    const chttp_server_t *server;
+    int listener;
+    int root;
+}chttp_listener_t;
+
+static int chttp_send_all(int fd,const char *data,size_t len){
+    while(len){
+        ssize_t n=send(fd,data,len>65536?65536:len,0);
+        if(n<0&&errno==EINTR){
+            continue;
+        }
+        if(n<=0){
+            chttp_log_err("chttp_send_all: send failed\n");
+            return 1;
+        }
+        data+=n;
+        len-=(size_t)n;
+    }
+    return 0;
+}
+
+static int chttp_send_headers(int fd,int code,size_t len,const char *type){
+    const char *reason;
+    switch(code){
+    case 200:
+        reason="OK";
+        break;
+    case 400:
+        reason="Bad Request";
+        break;
+    case 403:
+        reason="Forbidden";
+        break;
+    case 404:
+        reason="Not Found";
+        break;
+    case 405:
+        reason="Method Not Allowed";
+        break;
+    case 431:
+        reason="Request Header Fields Too Large";
+        break;
+    case 505:
+        reason="HTTP Version Not Supported";
+        break;
+    default:
+        reason="Internal Server Error";
+        code=500;
+        break;
+    }
+    char buf[384];
+    int n=snprintf(
+        buf,sizeof(buf),
+        "HTTP/1.1 %d %s\r\nContent-Length: %zu\r\nContent-Type: %s\r\n"
+        "%sConnection: close\r\n\r\n",
+        code,reason,len,type,code==405?"Allow: GET, HEAD\r\n":""
+    );
+    if(n<0||(size_t)n>=sizeof(buf)){
+        chttp_log_err("chttp_send_headers: formatting failed\n");
+        return 1;
+    }
+    return chttp_send_all(fd,buf,(size_t)n);
+}
+
+static int chttp_hex(unsigned char c){
+    if(c>='0'&&c<='9'){
+        return c-'0';
+    }
+    if(c>='A'&&c<='F'){
+        return c-'A'+10;
+    }
+    return c>='a'&&c<='f'?c-'a'+10:-1;
+}
+
+/* 先解码再检查各段，禁止编码分隔符改变目录层级。 */
+static int chttp_decode_path(char *path,chttp_str_t raw){
+    for(size_t i=0;i<raw.len;i++){
+        unsigned char c=raw.data[i];
+        if(c=='%'){
+            if(raw.len-i<3){
+                return 400;
+            }
+            int a=chttp_hex(raw.data[++i]);
+            int b=chttp_hex(raw.data[++i]);
+            if(a<0||b<0||a*16+b=='/'){
+                return 400;
+            }
+            c=(unsigned char)(a*16+b);
+        }
+        if(c<32||c==127||c=='\\'){
+            return 400;
+        }
+        *path++=(char)c;
+    }
+    *path=0;
+    return 0;
+}
+
+static const char *chttp_file_type(const char *name){
+    const char *ext=strrchr(name,'.');
+    if(ext){
+        if(!strcasecmp(ext,".html")||!strcasecmp(ext,".htm")){
+            return "text/html";
+        }
+        if(!strcasecmp(ext,".txt")){
+            return "text/plain";
+        }
+        if(!strcasecmp(ext,".css")){
+            return "text/css";
+        }
+        if(!strcasecmp(ext,".js")){
+            return "text/javascript";
+        }
+        if(!strcasecmp(ext,".json")){
+            return "application/json";
+        }
+    }
+    return "application/octet-stream";
+}
+
+/* 逐段相对于已打开的目录查找，避免检查路径后再打开时跟随符号链接。 */
+static int chttp_open_file(chttp_connection_t *conn,int root,chttp_str_t raw,size_t *size,const char **type){
+    if(root<0){
+        return 404;
+    }
+    char path[CHTTP_HEADER_LIMIT+1];
+    int error=chttp_decode_path(path,raw);
+    if(error){
+        return error;
+    }
+    char *name=path+1;
+    int dir=root,file;
+    for(;;){
+        char *slash=strchr(name,'/');
+        if(slash){
+            *slash=0;
+        }
+        if(!strcmp(name,"..")||!strcmp(name,".")||(!*name&&slash)){
+            if(dir!=root){
+                close(dir);
+            }
+            return 403;
+        }
+        if(!*name){
+            name="index.html";
+        }
+        int flags=O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC;
+        file=openat(dir,name,flags|(slash?O_DIRECTORY:0));
+        if(dir!=root){
+            close(dir);
+        }
+        if(file<0){
+            return 404;
+        }
+        if(!slash){
+            break;
+        }
+        dir=file;
+        name=slash+1;
+    }
+    struct stat st;
+    if(fstat(file,&st)||!S_ISREG(st.st_mode)||st.st_size<0||
+        (off_t)(size_t)st.st_size!=st.st_size){
+        close(file);
+        return 404;
+    }
+    conn->file=file;
+    *size=(size_t)st.st_size;
+    *type=chttp_file_type(name);
+    return 0;
+}
+
+static int chttp_serve_file(chttp_connection_t *conn,int root,chttp_str_t raw,int head){
+    size_t left;
+    const char *type;
+    /* 逐级打开目录时只暂时持有中间描述符，登记最终文件后才恢复取消。 */
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+    int error=chttp_open_file(conn,root,raw,&left,&type);
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+    pthread_testcancel();
+    if(error){
+        return error;
+    }
+    int fd=conn->fd;
+    if(!chttp_send_headers(fd,200,left,type)&&!head){
+        char buf[8192];
+        while(left){
+            ssize_t n=read(conn->file,buf,left<sizeof(buf)?left:sizeof(buf));
+            if(n<0&&errno==EINTR){
+                continue;
+            }
+            if(n<=0||chttp_send_all(fd,buf,(size_t)n)){
+                chttp_log_err("chttp_serve_file: incomplete transfer\n");
+                break;
+            }
+            left-=(size_t)n;
+        }
+    }
+    return 0;
+}
+
+static int chttp_equal_ci(chttp_str_t s,const char *name){
+    return s.len==strlen(name)&&!strncasecmp(s.data,name,s.len);
+}
+
+/* 不带端口的白名单项也匹配显式端口，IPv6 地址须带方括号。 */
+static int chttp_check_host(const chttp_server_t *server,chttp_str_t host){
+    size_t n=0;
+    if(!host.len){
+        return 400;
+    }
+    if(host.data[0]=='['){
+        const char *end=memchr(host.data,']',host.len);
+        if(!end||end==host.data+1){
+            return 400;
+        }
+        n=(size_t)(end-host.data)+1;
+        char address[INET6_ADDRSTRLEN];
+        struct in6_addr ipv6;
+        if(n-2>=sizeof(address)){
+            return 400;
+        }
+        memcpy(address,host.data+1,n-2);
+        address[n-2]=0;
+        if(inet_pton(AF_INET6,address,&ipv6)!=1){
+            return 400;
+        }
+    }else{
+        while(n<host.len&&host.data[n]!=':'){
+            unsigned char c=host.data[n++];
+            if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||
+                c=='.'||c=='-'||c=='_')){
+                return 400;
+            }
+        }
+    }
+    if(!n||(n<host.len&&(host.data[n]!=':'||n+1==host.len))){
+        return 400;
+    }
+    unsigned port=0;
+    for(size_t i=n+1;i<host.len;i++){
+        unsigned char c=host.data[i];
+        if(c<'0'||c>'9'||(port=port*10+c-'0')>65535){
+            return 400;
+        }
+    }
+    for(size_t i=0;i<server->host_cnt;i++){
+        if(chttp_equal_ci(host,server->host[i])||
+            chttp_equal_ci((chttp_str_t){host.data,n},server->host[i])){
+            return 0;
+        }
+    }
+    return server->host_cnt?403:0;
+}
+
+static int chttp_check_request(const chttp_server_t *server,const chttp_t *req){
+    if(req->version_major!=1||req->version_minor!=1){
+        return 505;
+    }
+    chttp_str_t host={0};
+    int length=0;
+    for(size_t i=0;i<req->header_count;i++){
+        chttp_header_t h=req->headers[i];
+        if(chttp_equal_ci(h.name,"Host")){
+            if(host.data){
+                return 400;
+            }
+            host=h.value;
+        }else if(chttp_equal_ci(h.name,"Transfer-Encoding")){
+            return 400;
+        }else if(chttp_equal_ci(h.name,"Content-Length")){
+            if(length||h.value.len!=1||h.value.data[0]!='0'){
+                return 400;
+            }
+            length=1;
+        }
+    }
+    return chttp_check_host(server,host);
+}
+
+/* 绝对 URL 只保留路径和查询串，不向远端发起连接。 */
+static int chttp_dispatch(const chttp_listener_t *ctx,chttp_connection_t *conn,const chttp_t *req){
+    int fd=conn->fd;
+    const chttp_server_t *server=ctx->server;
+    int head=req->method.len==4&&!memcmp(req->method.data,"HEAD",4);
+    if(!head&&(req->method.len!=3||memcmp(req->method.data,"GET",3))){
+        return 405;
+    }
+    int error=chttp_check_request(server,req);
+    if(error){
+        return error;
+    }
+    chttp_str_t target=req->request_target;
+    if(memchr(target.data,'#',target.len)){
+        return 400;
+    }
+    if(target.data[0]!='/'){
+        size_t start=0;
+        if(target.len>=7&&!strncasecmp(target.data,"http://",7)){
+            start=7;
+        }else if(target.len>=8&&!strncasecmp(target.data,"https://",8)){
+            start=8;
+        }else{
+            return 400;
+        }
+        size_t i=start;
+        while(i<target.len&&target.data[i]!='/'&&target.data[i]!='?'){
+            i++;
+        }
+        error=chttp_check_host(server,(chttp_str_t){target.data+start,i-start});
+        if(error){
+            return error;
+        }
+        if(i==target.len||target.data[i]=='?'){
+            /* 请求来自工作线程的可写缓冲区，复用已检查的主机名末字节。 */
+            ((char *)target.data)[--i]='/';
+        }
+        target.data+=i;
+        target.len-=i;
+    }
+    chttp_str_t path=target;
+    const char *query=memchr(target.data,'?',target.len);
+    if(query){
+        path.len=(size_t)(query-target.data);
+    }
+    for(size_t i=0;i<server->rule_cnt;i++){
+        const chttp_server_rule_t *rule=&server->rules[i];
+        chttp_str_t key=rule->request_target;
+        if((key.len!=path.len&&key.len!=target.len)||memcmp(key.data,target.data,key.len)){
+            continue;
+        }
+        chttp_str_t body={0};
+        if(rule->handler(&body,target)||(!body.data&&body.len)){
+            return 500;
+        }
+        if(!chttp_send_headers(fd,200,body.len,"text/plain")&&!head){
+            chttp_send_all(fd,body.data,body.len);
+        }
+        return 0;
+    }
+    return chttp_serve_file(conn,ctx->root,path,head);
+}
+
+static int chttp_receive(const chttp_listener_t *ctx,chttp_connection_t *conn){
+    int fd=conn->fd;
+    char buf[CHTTP_HEADER_LIMIT];
+    size_t used=0;
+    while(used<sizeof(buf)){
+        ssize_t n=recv(fd,buf+used,sizeof(buf)-used,0);
+        if(n<0&&errno==EINTR){
+            continue;
+        }
+        if(n<=0){
+            return used?400:0;
+        }
+        size_t i=used>3?used-3:0;
+        used+=(size_t)n;
+        for(;i+4<=used;i++){
+            if(memcmp(buf+i,"\r\n\r\n",4)){
+                continue;
+            }
+            chttp_t req={.response=-1};
+            pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+            int error=chttp_parse_message(&req,buf,i+4);
+            conn->headers=req.headers;
+            pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+            pthread_testcancel();
+            return error?400:chttp_dispatch(ctx,conn,&req);
+        }
+    }
+    return 431;
+}
+
+/* 正常结束和延迟取消共用同一条清理路径，关闭时避免重复取消。 */
+static void chttp_release_request(void *arg){
+    chttp_connection_t *conn=arg;
+    int old;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&old);
+    free(conn->headers);
+    conn->headers=NULL;
+    if(conn->file>=0){
+        close(conn->file);
+        conn->file=-1;
+    }
+    if(conn->fd>=0){
+        close(conn->fd);
+        conn->fd=-1;
+    }
+    pthread_setcancelstate(old,NULL);
+}
+
+static int chttp_accept(const chttp_listener_t *ctx,chttp_connection_t *conn){
+    struct pollfd p={ctx->listener,POLLIN,0};
+    for(;;){
+        if(poll(&p,1,-1)<0){
+            if(errno==EINTR){
+                continue;
+            }
+            chttp_log_err("chttp_accept: poll failed\n");
+            return 1;
+        }
+        /* 多个线程可能同时就绪。非阻塞 accept 允许在登记 fd 前暂缓取消。 */
+        pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+        conn->fd=accept(ctx->listener,NULL,NULL);
+        int error=errno;
+        pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+        pthread_testcancel();
+        if(conn->fd>=0){
+            return 0;
+        }
+        if(error!=EINTR&&error!=ECONNABORTED&&error!=EAGAIN&&error!=EWOULDBLOCK){
+            chttp_log_err("chttp_accept: accept failed\n");
+            return 1;
+        }
+    }
+}
+
+static void *chttp_worker(void *arg){
+    const chttp_listener_t *ctx=arg;
+    /* 仅在工作线程阻塞 SIGPIPE，不改变调用进程的信号处理方式。 */
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals,SIGPIPE);
+    if(pthread_sigmask(SIG_BLOCK,&signals,NULL)){
+        chttp_log_err("chttp_worker: cannot block SIGPIPE\n");
+        return NULL;
+    }
+    chttp_connection_t conn={-1,-1,NULL};
+    pthread_cleanup_push(chttp_release_request,&conn);
+    while(!chttp_accept(ctx,&conn)){
+        int fd=conn.fd;
+        int flags=fcntl(fd,F_GETFL);
+        struct timeval timeout={10,0};
+        if(flags<0||fcntl(fd,F_SETFL,flags&~O_NONBLOCK)<0||
+            setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))||
+            setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout))){
+            chttp_log_err("chttp_worker: cannot configure socket\n");
+        }else{
+            int code=chttp_receive(ctx,&conn);
+            if(code){
+                chttp_send_headers(fd,code,0,"text/plain");
+            }
+        }
+        /* 请求过长时接收队列可能仍有数据，先结束发送，避免丢失错误响应。 */
+        shutdown(fd,SHUT_WR);
+        chttp_release_request(&conn);
+    }
+    pthread_cleanup_pop(1);
+    return NULL;
+}
+
+static int chttp_listen(const char *address,unsigned short port){
+    struct addrinfo hints={0},*list;
+    hints.ai_family=AF_UNSPEC;
+    hints.ai_socktype=SOCK_STREAM;
+    hints.ai_flags=AI_PASSIVE;
+    char service[6];
+    snprintf(service,sizeof(service),"%u",(unsigned)port);
+    if(getaddrinfo(address,service,&hints,&list)){
+        chttp_log_err("chttp_listen: cannot resolve address\n");
+        return -1;
+    }
+    int fd=-1;
+    for(struct addrinfo *a=list;a;a=a->ai_next){
+        fd=socket(a->ai_family,a->ai_socktype,a->ai_protocol);
+        if(fd<0){
+            continue;
+        }
+        int yes=1;
+        int flags=fcntl(fd,F_GETFL);
+        if(flags>=0&&!fcntl(fd,F_SETFL,flags|O_NONBLOCK)&&
+            !setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes))&&
+            !bind(fd,a->ai_addr,a->ai_addrlen)&&!listen(fd,SOMAXCONN)){
+            break;
+        }
+        close(fd);
+        fd=-1;
+    }
+    freeaddrinfo(list);
+    if(fd<0){
+        chttp_log_err("chttp_listen: cannot listen\n");
+    }
+    return fd;
+}
+
+/* 按配置地址关联运行实例，使公开结构无需暴露 pthread 类型。 */
+static pthread_mutex_t chttp_lock=PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t chttp_stopped=PTHREAD_COND_INITIALIZER;
+static chttp_listener_t *chttp_servers;
+
+static chttp_listener_t **chttp_find_server(const chttp_server_t *server){
+    chttp_listener_t **link=&chttp_servers;
+    while(*link&&(*link)->server!=server){
+        link=&(*link)->next;
+    }
+    return link;
+}
+
+static void chttp_stop_workers(chttp_listener_t *ctx){
+    for(size_t i=0;i<ctx->count;i++){
+        if(pthread_cancel(ctx->workers[i])){
+            chttp_log_err("chttp_stop_workers: cancellation failed\n");
+        }
+    }
+    for(size_t i=0;i<ctx->count;i++){
+        if(pthread_join(ctx->workers[i],NULL)){
+            chttp_log_err("chttp_stop_workers: join failed\n");
+        }
+    }
+    if(ctx->listener>=0){
+        close(ctx->listener);
+    }
+    if(ctx->root>=0){
+        close(ctx->root);
+    }
+}
+
+static int chttp_start(const chttp_server_t *server,const char *address,unsigned short port,int *done){
+    if(!server||!port||(server->host_cnt&&!server->host)||(server->rule_cnt&&!server->rules)){
+        chttp_log_err("chttp_start: invalid configuration\n");
+        return 1;
+    }
+    for(size_t i=0;i<server->host_cnt;i++){
+        if(!server->host[i]||!*server->host[i]){
+            chttp_log_err("chttp_start: invalid host\n");
+            return 1;
+        }
+    }
+    for(size_t i=0;i<server->rule_cnt;i++){
+        const chttp_server_rule_t *rule=&server->rules[i];
+        if(!rule->handler||!rule->request_target.data||!rule->request_target.len){
+            chttp_log_err("chttp_start: invalid rule\n");
+            return 1;
+        }
+    }
+    chttp_listener_t *ctx=calloc(1,sizeof(*ctx));
+    if(!ctx){
+        chttp_log_err("chttp_start: allocation failed\n");
+        return 1;
+    }
+    ctx->server=server;
+    ctx->done=done;
+    ctx->root=-1;
+    ctx->listener=-1;
+    if(server->root){
+        ctx->root=open(server->root,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+        if(ctx->root<0){
+            chttp_log_err("chttp_start: cannot open root\n");
+            goto fail;
+        }
+    }
+    ctx->listener=chttp_listen(address,port);
+    if(ctx->listener<0){
+        goto fail;
+    }
+    pthread_mutex_lock(&chttp_lock);
+    if(*chttp_find_server(server)){
+        pthread_mutex_unlock(&chttp_lock);
+        chttp_log_err("chttp_start: server already running\n");
+        goto fail;
+    }
+    while(ctx->count<sizeof(ctx->workers)/sizeof(ctx->workers[0])){
+        if(pthread_create(&ctx->workers[ctx->count],NULL,chttp_worker,ctx)){
+            pthread_mutex_unlock(&chttp_lock);
+            chttp_log_err("chttp_start: cannot start worker\n");
+            goto fail;
+        }
+        ctx->count++;
+    }
+    ctx->next=chttp_servers;
+    chttp_servers=ctx;
+    pthread_mutex_unlock(&chttp_lock);
+    return 0;
+
+fail:
+    chttp_stop_workers(ctx);
+    free(ctx);
+    return 1;
+}
+
+int chttp_server_start(const chttp_server_t *server,const char *address,unsigned short port){
+    int old;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&old);
+    int error=chttp_start(server,address,port,NULL);
+    pthread_setcancelstate(old,NULL);
+    return error;
+}
+
+int chttp_server_run(const chttp_server_t *server,const char *address,unsigned short port){
+    int old,done=0;
+    /* 等待期间 done 的地址由运行实例持有，须等停止方完成回收才能返回。 */
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&old);
+    int error=chttp_start(server,address,port,&done);
+    if(!error){
+        pthread_mutex_lock(&chttp_lock);
+        while(!done){
+            pthread_cond_wait(&chttp_stopped,&chttp_lock);
+        }
+        pthread_mutex_unlock(&chttp_lock);
+    }
+    pthread_setcancelstate(old,NULL);
+    return error;
+}
+
+int chttp_server_stop(const chttp_server_t *server){
+    int old;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&old);
+    pthread_mutex_lock(&chttp_lock);
+    chttp_listener_t *ctx=*chttp_find_server(server);
+    if(!ctx||ctx->stopping){
+        goto fail;
+    }
+    for(size_t i=0;i<ctx->count;i++){
+        if(pthread_equal(ctx->workers[i],pthread_self())){
+            goto fail;
+        }
+    }
+    ctx->stopping=1;
+    pthread_mutex_unlock(&chttp_lock);
+
+    /* 等待时不持有全局锁，其他服务器和回调仍可使用控制接口。 */
+    chttp_stop_workers(ctx);
+    pthread_mutex_lock(&chttp_lock);
+    *chttp_find_server(server)=ctx->next;
+    if(ctx->done){
+        *ctx->done=1;
+        pthread_cond_broadcast(&chttp_stopped);
+    }
+    free(ctx);
+    pthread_mutex_unlock(&chttp_lock);
+    pthread_setcancelstate(old,NULL);
+    return 0;
+
+fail:
+    pthread_mutex_unlock(&chttp_lock);
+    chttp_log_err("chttp_server_stop: inactive, stopping or called by own worker\n");
+    pthread_setcancelstate(old,NULL);
+    return 1;
+}
+#undef CHTTP_HEADER_LIMIT
+#endif
 
 #undef CHTTP_CRLF
 #undef CHTTP_TOKEN_CHAR

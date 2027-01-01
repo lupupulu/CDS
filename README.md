@@ -44,7 +44,7 @@
 
 8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
-9. chttp.h：HTTP 请求和响应解析与生成（定义 `CHTTP_IMPLEMENTATION` 启用实现）
+9. chttp.h：HTTP 请求和响应解析、生成与简易 HTTP/1.1 服务器（定义 `CHTTP_IMPLEMENTATION` 启用实现）
    - `chttp_parse_message(&out,data,len)` 取代 `chttp_parse_request` 和 `chttp_parse_response`。调用前设 `out.response`，正数强制响应，负数强制请求，0 按开头是否为 `HTTP/` 自动判断。成功回填 1（响应）或 -1（请求），失败保留原值。复用时要重新自动判断，先设 `out.response=0`。
    - 请求行以 `HTTP/数字.数字` 结尾（各一位），响应行如 `HTTP/1.1 200 OK`，仅支持 HTTP/1.x 响应，`status_code` 范围为 100–599，`reason_phrase` 可为空，状态码后的空格仍须保留。各行用 CRLF 结束，头部以空行结束。解析时去掉字段值两端的空格和制表符。
    - 自动分配时用 `chttp_t out={0};` 初始化。传入的 `header_count_real` 为 0 时按需分配，成功后回填容量。再次直接调用会复用这块固定容量的数组。用完调用 `free(out.headers)`，如需重新自动分配，释放后将 `out` 清零。
@@ -55,6 +55,51 @@
    - `char storage[1024]; chttp_str_t buf={storage,sizeof storage};` 初始化输出区，再调用 `chttp_generate_message(&buf,&msg)`。尽管切片的 `data` 类型为 `const char *`，输出区必须可写且与输入不重叠。成功返回 0，`buf.len` 回填不含末尾 NUL 的消息字节数。复用前需将 `buf.len` 恢复为容量。消息无效或空间不足返回 1，缓冲区和长度保持不变。
    - 只测长时用 `chttp_str_t buf={0};` 调用同一接口，成功后所需容量为 `buf.len+1`。
    - `chttp_str_t text=chttp_create_message(&msg);` 用 malloc 生成完整消息，失败返回 `{NULL,0}`。成功时 `text.len` 是可直接发送的字节数，包含正文中的 NUL，不含末尾 NUL。用完调用 `free((void *)text.data);`，解析得到的借用切片无需释放。
+
+## chttp 简易 HTTP/1.1 服务器
+
+单头文件模式下，编译实现所在的源文件时启用 POSIX.1-2008 和 pthread。将下面的示例保存为 `server.c`，用 `cc -std=c99 -D_POSIX_C_SOURCE=200809L -pthread server.c -o server` 编译。链接已构建的 libcds 时省略 `CHTTP_IMPLEMENTATION`。仅使用消息解析和生成时无需启用 POSIX。
+
+```c
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"
+#include <stdio.h>
+
+static int hello(chttp_str_t *out,chttp_str_t target){
+    (void)target;
+    *out=(chttp_str_t){"hello\n",6};
+    return 0;
+}
+
+int main(void){
+    const char *hosts[]={"localhost","127.0.0.1"};
+    chttp_server_rule_t rules[]={{{"/hello",6},hello}};
+    chttp_server_t server={
+        .host=hosts,
+        .host_cnt=sizeof(hosts)/sizeof(hosts[0]),
+        .rules=rules,
+        .rule_cnt=sizeof(rules)/sizeof(rules[0]),
+        .root="./public"
+    };
+    if(chttp_server_start(&server,"127.0.0.1",8080)){
+        return 1;
+    }
+    /* 主线程可继续处理其他任务，这里等待回车。 */
+    getchar();
+    return chttp_server_stop(&server);
+}
+```
+
+先创建 `public` 目录再运行 `./server`。访问 `http://127.0.0.1:8080/hello` 会得到回调正文，访问 `/` 则读取 `public/index.html`。按回车停止服务。
+
+- `chttp_server_start` 完成地址解析、绑定监听和四个 pthread 工作线程的创建后返回 0，失败返回 1 并回收已分配的资源。主线程可继续工作。监听地址传 NULL 会绑定通配地址。配置及其引用的数据在停止前须保持有效且只读。
+- `chttp_server_run` 适用于需要阻塞等待的调用方。启动失败返回 1，由其他线程停止后返回 0。两种启动方式都使用 POSIX poll 等待监听事件，工作线程以阻塞方式收发客户端数据，单次收发超时 10 秒。每个连接处理一条请求后关闭。
+- `chttp_server_stop(&server)` 使用启动时的同一个配置对象地址。它通过 pthread_cancel 请求取消所有工作线程，等待 pthread_join 完成，释放连接、请求头、文件和监听资源后返回 0。正在传输的响应可能被截断。未启动、已在停止或从本服务的回调中调用时返回 1。不要在信号处理函数中调用。
+- 工作线程采用延迟取消。回调应保持该模式，用 pthread_cleanup_push 和 pthread_cleanup_pop 管理跨取消点持有的资源和锁。长时间计算时可定期调用 pthread_testcancel，否则停止操作可能一直等到回调返回。
+- 仅接受 HTTP/1.1 GET 和 HEAD，其他方法返回 405，其他可解析版本返回 505。请求行和头部共限 16 KiB，不支持请求正文、分块传输、长连接或 TLS。HEAD 也调用处理函数以取得 GET 对应的 Content-Length，但不发送正文。
+- 必须提供唯一的 Host。白名单按主机名忽略大小写匹配，未指定端口的项允许任意端口，IPv6 字面量用方括号。host_cnt 为 0 时不限主机。绝对 URL 的主机也要通过白名单，只取路径和查询串，不转发请求。例如 `http://localhost/hello?a=1` 传给回调的是 `/hello?a=1`，空路径补 `/`。
+- 按数组顺序对原始路径或带查询串的目标做区分大小写的精确匹配，首个命中的规则生效。回调可并发执行，返回 0 时服务器以 200 和 text/plain 发送 `out` 的正文，非零返回 500。服务器不释放正文，数据须在发送完成前有效，可借用本次目标或静态数据，不能返回栈上数组。目标按长度读取，仅在本次处理期间有效。
+- 未匹配时去掉查询串，解码百分号转义后从 root 逐级查找普通文件。以 `/` 结尾时查找 index.html。拒绝点路径段、编码斜杠和根目录内的符号链接。root 为 NULL 时未匹配请求返回 404。
 
 ## qjson 原地解析
 

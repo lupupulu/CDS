@@ -23,7 +23,7 @@ LDLIBS   ?=
 ARFLAGS  := rcs
 
 # -fPIC 让同一份目标文件既能进静态库也能进共享库。
-LIB_CFLAGS := -std=c99 -fPIC -I. $(CFLAGS)
+LIB_CFLAGS := -std=c99 -D_POSIX_C_SOURCE=200809L -pthread -fPIC -I. $(CFLAGS)
 
 LIB_A   := libcds.a
 LIB_SO  := libcds.so
@@ -75,7 +75,7 @@ $(LIB_A): $(LIB_OBJ)
 	$(AR) $(ARFLAGS) $@ $^
 
 $(LIB_SO): $(LIB_OBJ)
-	$(CC) $(LDFLAGS) -shared -o $@ $^ $(LDLIBS)
+	$(CC) $(LDFLAGS) -pthread -shared -o $@ $^ $(LDLIBS)
 
 help:
 	@echo "make        编译 libcds.a 和 libcds.so"
