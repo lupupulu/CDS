@@ -79,6 +79,38 @@ unsigned char *pas_aes_encode_ex(const void *data,size_t len,const void *key,siz
 unsigned char *pas_aes_decode_ex(const void *data,size_t len,const void *key,size_t key_len,const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len);
 int pas_aes_check_ex(const void *data,size_t len,const void *key,size_t key_len,const unsigned char nonce[12],const void *aad,size_t alen);
 
+/* 算法描述只读，可由多个上下文共用。上下文持有密钥副本，用完须 clear。
+ * 回调使用 12 字节 nonce，返回 malloc 分配的缓冲区，失败返回 NULL。 */
+typedef enum {
+    PAS_AES_128_GCM=1,
+    PAS_AES_192_GCM,
+    PAS_AES_256_GCM
+}pas_cipher_type_t;
+
+typedef unsigned char *(*pas_cipher_func_t)(
+    const void *data,size_t len,const void *key,size_t key_len,
+    const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len
+);
+
+typedef struct {
+    pas_cipher_type_t type;
+    size_t key_len;
+    pas_cipher_func_t encode,decode;
+}pas_cipher_algorithm_t;
+
+typedef struct {
+    const pas_cipher_algorithm_t *algorithm;
+    unsigned char key[32];
+}pas_cipher_t;
+
+extern const pas_cipher_algorithm_t pas_aes128_gcm,pas_aes192_gcm,pas_aes256_gcm;
+int pas_cipher_init(pas_cipher_t *cipher,const pas_cipher_algorithm_t *algorithm,const void *key,size_t len);
+void pas_cipher_clear(pas_cipher_t *cipher);
+unsigned char *pas_cipher_encode(const pas_cipher_t *cipher,const void *data,size_t len,
+    const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len);
+unsigned char *pas_cipher_decode(const pas_cipher_t *cipher,const void *data,size_t len,
+    const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len);
+
 /* 以下函数成功返回 1，失败返回 0。摘要及密钥输出均为二进制，输出缓冲区与输入分开。 */
 int pas_sha256_raw(const void *data,size_t len,unsigned char out[32]);
 int pas_hmac_sha1(const void *key,size_t k,const void *data,size_t n,unsigned char out[20]);
@@ -89,17 +121,34 @@ int pas_tls12_prf(const void *key,size_t k,const char *label,const void *seed,si
 int pas_hkdf_extract(const void *salt,size_t slen,const void *ikm,size_t n,unsigned char out[32]);
 int pas_hkdf_expand(const unsigned char prk[32],const void *info,size_t n,unsigned char *out,size_t len);
 
+/* TLS 套件将记录密码与握手摘要绑定。仅使用下面两个内置描述。 */
+typedef struct pas_tls13_suite_t {
+    unsigned id,hash_len;
+    const pas_cipher_algorithm_t *cipher;
+    int (*hash)(const void *data,size_t n,unsigned char *out);
+    int (*hmac)(const void *key,size_t k,const void *data,size_t n,unsigned char *out);
+}pas_tls13_suite_t;
+extern const pas_tls13_suite_t pas_tls13_aes128_gcm_sha256,pas_tls13_aes256_gcm_sha384;
+
+/* secret、derive_secret 的输出均为 suite->hash_len 字节。基础版固定 SHA-256。 */
+int pas_tls13_expand_label_ex(const pas_tls13_suite_t *suite,const unsigned char *secret,
+    const char *label,const void *ctx,size_t n,unsigned char *out,size_t len);
+int pas_tls13_derive_secret_ex(const pas_tls13_suite_t *suite,const unsigned char *secret,
+    const char *label,const void *messages,size_t n,unsigned char *out);
+
 /* label 自动加上 "tls13 "。derive_secret 接收完整握手转录字节并在内部哈希。 */
 int pas_tls13_expand_label(const unsigned char secret[32],const char *label,const void *ctx,size_t n,unsigned char *out,size_t len);
 int pas_tls13_derive_secret(const unsigned char secret[32],const char *label,const void *messages,size_t n,unsigned char out[32]);
 
-/* TLS 1.3 AES-128-GCM，每个方向和密钥阶段独立初始化，禁止回退序号。
+/* TLS 1.3 AES-GCM，每个方向和密钥阶段独立初始化，禁止回退序号。
  * encode/decode 处理含 5 字节头的完整记录，成功递增序号，返回值由调用者
  * free，失败返回 NULL 并应关闭连接。type 为 21、22 或 23。 */
 typedef struct {
-    unsigned char key[16],iv[12];
+    pas_cipher_t cipher;
+    unsigned char iv[12];
     uint64_t seq;
 }pas_tls13_keys_t;
+int pas_tls13_keys_ex(pas_tls13_keys_t *keys,const pas_tls13_suite_t *suite,const unsigned char *secret);
 int pas_tls13_keys(pas_tls13_keys_t *keys,const unsigned char secret[32]);
 unsigned char *pas_tls13_encode(pas_tls13_keys_t *keys,unsigned char type,const void *data,size_t n,size_t *len);
 unsigned char *pas_tls13_decode(pas_tls13_keys_t *keys,unsigned char *type,const void *data,size_t n,size_t *len);
@@ -1422,6 +1471,49 @@ int pas_aes_check_ex(const void *data,size_t len,const void *key,size_t key_len,
     return pas_gcm(data,len,key,key_len,nonce,NULL,2,aad,alen)!=NULL;
 }
 
+const pas_cipher_algorithm_t pas_aes128_gcm={PAS_AES_128_GCM,16,pas_aes_encode_ex,pas_aes_decode_ex};
+const pas_cipher_algorithm_t pas_aes192_gcm={PAS_AES_192_GCM,24,pas_aes_encode_ex,pas_aes_decode_ex};
+const pas_cipher_algorithm_t pas_aes256_gcm={PAS_AES_256_GCM,32,pas_aes_encode_ex,pas_aes_decode_ex};
+
+void pas_cipher_clear(pas_cipher_t *cipher){
+    if(!cipher){
+        pas_log_err("pas_cipher_clear: NULL context\n");
+        return;
+    }
+    pas_wipe(cipher->key,sizeof(cipher->key));
+    cipher->algorithm=NULL;
+}
+
+int pas_cipher_init(pas_cipher_t *cipher,const pas_cipher_algorithm_t *algorithm,const void *key,size_t len){
+    if(!cipher||!algorithm||!algorithm->encode||!algorithm->decode||!key||
+        !len||len>sizeof(cipher->key)||len!=algorithm->key_len){
+        pas_log_err("pas_cipher_init: invalid algorithm or key\n");
+        return 0;
+    }
+    memmove(cipher->key,key,len);
+    pas_wipe(cipher->key+len,sizeof(cipher->key)-len);
+    cipher->algorithm=algorithm;
+    return 1;
+}
+
+unsigned char *pas_cipher_encode(const pas_cipher_t *cipher,const void *data,size_t len,
+    const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len){
+    if(!cipher||!cipher->algorithm||!cipher->algorithm->encode||cipher->algorithm->key_len>sizeof(cipher->key)){
+        pas_log_err("pas_cipher_encode: invalid context\n");
+        return NULL;
+    }
+    return cipher->algorithm->encode(data,len,cipher->key,cipher->algorithm->key_len,nonce,aad,alen,out_len);
+}
+
+unsigned char *pas_cipher_decode(const pas_cipher_t *cipher,const void *data,size_t len,
+    const unsigned char nonce[12],const void *aad,size_t alen,size_t *out_len){
+    if(!cipher||!cipher->algorithm||!cipher->algorithm->decode||cipher->algorithm->key_len>sizeof(cipher->key)){
+        pas_log_err("pas_cipher_decode: invalid context\n");
+        return NULL;
+    }
+    return cipher->algorithm->decode(data,len,cipher->key,cipher->algorithm->key_len,nonce,aad,alen,out_len);
+}
+
 int pas_base64url_check(const void *data,size_t len){
     char *out=pas_base64url_decode_ex(data,len,NULL);
     if(!out){
@@ -1458,35 +1550,36 @@ int pas_sha256_raw(const void *data,size_t len,unsigned char out[32]){
 }
 
 static int pas_hmac(const void *key,size_t k,const void *data,size_t n,unsigned char *out,unsigned size){
-    unsigned char block[64]={0},outer[96];
-    if((!key&&k)||(!data&&n)||!out||n>SIZE_MAX-64||n>UINT64_MAX/8-64){
+    unsigned width=size==48?128:64;
+    unsigned char block[128]={0},outer[176];
+    if((!key&&k)||(!data&&n)||!out||n>SIZE_MAX-width||n>UINT64_MAX/8-width){
         pas_log_err("pas_hmac: invalid input\n");
         return 0;
     }
-    if(k>64){
+    if(k>width){
         if(!pas_raw_digest(key,k,size,block)){
             return 0;
         }
     }else if(k){
         memcpy(block,key,k);
     }
-    unsigned char *inner=malloc(64+n);
+    unsigned char *inner=malloc(width+n);
     if(!inner){
-        pas_wipe(block,64);
+        pas_wipe(block,sizeof block);
         pas_log_err("pas_hmac: allocation failed\n");
         return 0;
     }
-    for(unsigned i=0;i<64;i++){
+    for(unsigned i=0;i<width;i++){
         inner[i]=block[i]^0x36;
         outer[i]=block[i]^0x5c;
     }
     if(n){
-        memcpy(inner+64,data,n);
+        memcpy(inner+width,data,n);
     }
-    int ok=pas_raw_digest(inner,64+n,size,outer+64)&&pas_raw_digest(outer,64+size,size,out);
-    pas_wipe(block,64);
+    int ok=pas_raw_digest(inner,width+n,size,outer+width)&&pas_raw_digest(outer,width+size,size,out);
+    pas_wipe(block,sizeof block);
     pas_wipe(outer,sizeof outer);
-    pas_wipe(inner,64+n);
+    pas_wipe(inner,width+n);
     free(inner);
     return ok;
 }
@@ -1538,24 +1631,48 @@ int pas_hkdf_extract(const void *salt,size_t slen,const void *ikm,size_t n,unsig
     return pas_hmac_sha256(salt,slen,ikm,n,out);
 }
 
-int pas_hkdf_expand(const unsigned char prk[32],const void *info,size_t n,unsigned char *out,size_t len){
-    if(!prk||!out||(!info&&n)||n>SIZE_MAX-33||len>8160){
+static int pas_tls_sha384(const void *data,size_t len,unsigned char *out){
+    if(!out){
+        pas_log_err("pas_tls_sha384: NULL output\n");
+        return 0;
+    }
+    return pas_raw_digest(data,len,48,out);
+}
+
+static int pas_tls_hmac384(const void *key,size_t k,const void *data,size_t n,unsigned char *out){
+    return pas_hmac(key,k,data,n,out,48);
+}
+
+const pas_tls13_suite_t pas_tls13_aes128_gcm_sha256={
+    0x1301,32,&pas_aes128_gcm,pas_sha256_raw,pas_hmac_sha256
+};
+const pas_tls13_suite_t pas_tls13_aes256_gcm_sha384={
+    0x1302,48,&pas_aes256_gcm,pas_tls_sha384,pas_tls_hmac384
+};
+
+static int pas_tls_suite_valid(const pas_tls13_suite_t *suite){
+    return suite==&pas_tls13_aes128_gcm_sha256||suite==&pas_tls13_aes256_gcm_sha384;
+}
+
+static int pas_expand_hash(const pas_tls13_suite_t *suite,const unsigned char *prk,const void *info,size_t n,unsigned char *out,size_t len){
+    size_t hash=suite->hash_len;
+    if(!prk||!out||(!info&&n)||n>SIZE_MAX-hash-1||len>255*hash){
         pas_log_err("pas_hkdf_expand: invalid input\n");
         return 0;
     }
-    unsigned char *buf=malloc(n+33);
+    unsigned char *buf=malloc(n+hash+1);
     if(!buf){
         pas_log_err("pas_hkdf_expand: allocation failed\n");
         return 0;
     }
     if(n){
-        memcpy(buf+32,info,n);
+        memcpy(buf+hash,info,n);
     }
     int ok=1;
     for(unsigned i=1;len;i++){
-        size_t skip=i==1?32:0,take=len<32?len:32;
-        buf[n+32]=(unsigned char)i;
-        ok=pas_hmac_sha256(prk,32,buf+skip,n+33-skip,buf);
+        size_t skip=i==1?hash:0,take=len<hash?len:hash;
+        buf[n+hash]=(unsigned char)i;
+        ok=suite->hmac(prk,hash,buf+skip,n+hash+1-skip,buf);
         if(!ok){
             break;
         }
@@ -1563,13 +1680,18 @@ int pas_hkdf_expand(const unsigned char prk[32],const void *info,size_t n,unsign
         out+=take;
         len-=take;
     }
-    pas_wipe(buf,n+33);
+    pas_wipe(buf,n+hash+1);
     free(buf);
     return ok;
 }
 
-int pas_tls13_expand_label(const unsigned char secret[32],const char *label,const void *ctx,size_t n,unsigned char *out,size_t len){
-    if(!label||!*label||strlen(label)>249||n>255||(!ctx&&n)||len>8160){
+int pas_hkdf_expand(const unsigned char prk[32],const void *info,size_t n,unsigned char *out,size_t len){
+    return pas_expand_hash(&pas_tls13_aes128_gcm_sha256,prk,info,n,out,len);
+}
+
+int pas_tls13_expand_label_ex(const pas_tls13_suite_t *suite,const unsigned char *secret,
+    const char *label,const void *ctx,size_t n,unsigned char *out,size_t len){
+    if(!pas_tls_suite_valid(suite)||!label||!*label||strlen(label)>249||n>255||(!ctx&&n)||len>255*suite->hash_len){
         pas_log_err("pas_tls13_expand_label: invalid input\n");
         return 0;
     }
@@ -1584,12 +1706,25 @@ int pas_tls13_expand_label(const unsigned char secret[32],const char *label,cons
     if(n){
         memcpy(info+10+l,ctx,n);
     }
-    return pas_hkdf_expand(secret,info,10+l+n,out,len);
+    return pas_expand_hash(suite,secret,info,10+l+n,out,len);
+}
+
+int pas_tls13_expand_label(const unsigned char secret[32],const char *label,const void *ctx,size_t n,unsigned char *out,size_t len){
+    return pas_tls13_expand_label_ex(&pas_tls13_aes128_gcm_sha256,secret,label,ctx,n,out,len);
+}
+
+int pas_tls13_derive_secret_ex(const pas_tls13_suite_t *suite,const unsigned char *secret,
+    const char *label,const void *messages,size_t n,unsigned char *out){
+    unsigned char digest[48];
+    if(!pas_tls_suite_valid(suite)||!suite->hash(messages,n,digest)){
+        pas_log_err("pas_tls13_derive_secret_ex: invalid suite or transcript\n");
+        return 0;
+    }
+    return pas_tls13_expand_label_ex(suite,secret,label,digest,suite->hash_len,out,suite->hash_len);
 }
 
 int pas_tls13_derive_secret(const unsigned char secret[32],const char *label,const void *messages,size_t n,unsigned char out[32]){
-    unsigned char digest[32];
-    return pas_sha256_raw(messages,n,digest)&&pas_tls13_expand_label(secret,label,digest,32,out,32);
+    return pas_tls13_derive_secret_ex(&pas_tls13_aes128_gcm_sha256,secret,label,messages,n,out);
 }
 
 static void pas_tls13_nonce(unsigned char nonce[12],const pas_tls13_keys_t *keys){
@@ -1599,14 +1734,23 @@ static void pas_tls13_nonce(unsigned char nonce[12],const pas_tls13_keys_t *keys
     }
 }
 
-int pas_tls13_keys(pas_tls13_keys_t *keys,const unsigned char secret[32]){
-    if(!keys||!secret||!pas_tls13_expand_label(secret,"key",NULL,0,keys->key,16)||
-        !pas_tls13_expand_label(secret,"iv",NULL,0,keys->iv,12)){
-        pas_log_err("pas_tls13_keys: invalid input or derivation failed\n");
+int pas_tls13_keys_ex(pas_tls13_keys_t *keys,const pas_tls13_suite_t *suite,const unsigned char *secret){
+    unsigned char key[32];
+    if(!keys||!pas_tls_suite_valid(suite)||!secret||
+        !pas_tls13_expand_label_ex(suite,secret,"key",NULL,0,key,suite->cipher->key_len)||
+        !pas_tls13_expand_label_ex(suite,secret,"iv",NULL,0,keys->iv,12)||
+        !pas_cipher_init(&keys->cipher,suite->cipher,key,suite->cipher->key_len)){
+        pas_wipe(key,sizeof key);
+        pas_log_err("pas_tls13_keys_ex: invalid input or derivation failed\n");
         return 0;
     }
+    pas_wipe(key,sizeof key);
     keys->seq=0;
     return 1;
+}
+
+int pas_tls13_keys(pas_tls13_keys_t *keys,const unsigned char secret[32]){
+    return pas_tls13_keys_ex(keys,&pas_tls13_aes128_gcm_sha256,secret);
 }
 
 unsigned char *pas_tls13_encode(pas_tls13_keys_t *keys,unsigned char type,const void *data,size_t n,size_t *len){
@@ -1631,7 +1775,7 @@ unsigned char *pas_tls13_encode(pas_tls13_keys_t *keys,unsigned char type,const 
     record[5+n]=type;
     pas_tls13_nonce(nonce,keys);
     size_t size;
-    unsigned char *cipher=pas_aes_encode_ex(record+5,n+1,keys->key,16,nonce,record,5,&size);
+    unsigned char *cipher=pas_cipher_encode(&keys->cipher,record+5,n+1,nonce,record,5,&size);
     if(!cipher){
         pas_log_err("pas_tls13_encode: encryption failed\n");
         pas_wipe(record,n+22);
@@ -1655,7 +1799,7 @@ unsigned char *pas_tls13_decode(pas_tls13_keys_t *keys,unsigned char *type,const
     unsigned char nonce[12];
     pas_tls13_nonce(nonce,keys);
     size_t size;
-    unsigned char *plain=pas_aes_decode_ex(p+5,n-5,keys->key,16,nonce,p,5,&size);
+    unsigned char *plain=pas_cipher_decode(&keys->cipher,p+5,n-5,nonce,p,5,&size);
     if(!plain){
         pas_log_err("pas_tls13_decode: authentication failed\n");
         return NULL;

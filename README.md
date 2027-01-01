@@ -58,10 +58,31 @@
 
 ### HTTP/2 二进制帧
 
-`chttp_parse_frame(&out,data,len)` 接收恰好一帧（9 字节帧头及声明长度的载荷）。成功返回 0 并覆盖 `chttp_t`，版本为 2.0。失败返回 1，保留原值。所有切片借用输入，不分配内存。建议使用独立的输出对象，复用前自行释放旧消息分配的 headers。
+单帧信息由 `chttp_frame_t` 保存，`chttp_t` 不再含有 `frame` 字段。三个接口成功返回 0，失败返回 1 且保持输出不变。
 
-- `out.frame` 提供 length、type、flags、stream_id、payload 和 PUSH_PROMISE 的 promised_stream_id。payload 保留原始载荷。解析器检查已知帧的固定长度、流编号、填充和部分设置值，未知帧保留原始类型和数据。
-- DATA 的有效数据写入 `out.body` 和 `out.body_len`。HEADERS、PUSH_PROMISE、CONTINUATION 的头块片段写入 `out.frame.header_block`，去掉相应的前缀和填充。帧层不推断请求或响应方向，不解码 HPACK、不拼接多帧、不跟踪流状态或协商的最大帧长。协议格式见 [RFC 9113 §4](https://www.rfc-editor.org/rfc/rfc9113.html#section-4)。
+| 接口 | 行为 |
+|---|---|
+| `chttp_parse_frame_raw(&frame,data,len)` | 将恰好一帧（9 字节帧头及所声明的载荷）解析到 `chttp_frame_t`。不分配内存。 |
+| `chttp_frame_to_message(&msg,&frame)` | 将已解析的 DATA、可独立解码的 HEADERS 或 PUSH_PROMISE 转为版本 2.0 的 `chttp_t`。 |
+| `chttp_parse_frame(&msg,data,len)` | 依次执行上面两步，直接取得消息。保留原函数签名。 |
+
+```c
+chttp_frame_t frame;
+chttp_t msg={0};
+if(chttp_parse_frame_raw(&frame,data,len)){
+    return 1;
+}
+/* 此处可检查 frame.type、frame.flags 和 frame.stream_id。 */
+if(chttp_frame_to_message(&msg,&frame)){
+    return 1;
+}
+/* 读取 msg 后释放头字段；DATA 的 headers 为 NULL。 */
+free(msg.headers);
+```
+
+- 只需要消息时可直接调用 `chttp_parse_frame(&msg,data,len)`。原来通过 `msg.frame` 读取元数据的代码改用 `chttp_parse_frame_raw`。所有帧切片均借用输入。原始载荷为 `frame.payload` 和 `frame.length`，去掉填充和可选前缀后，DATA 数据在 `frame.body` 和 `frame.body_len`，头块片段在 `frame.header_block`，PUSH_PROMISE 的承诺流编号在 `frame.promised_stream_id`。
+- DATA 转换只填本帧正文，借用原始字节，`response=0`。带 END_HEADERS 的完整请求头会填充 method、request_target、headers 和 `response=-1`，将 `:authority` 映射为 host。响应头会填充 status_code、headers 和 `response=1`。解码后的头字段和伪首部文本独立于输入，一次 `free(msg.headers)` 即可释放。转换成功会覆盖输出，复用前须先释放旧的动态 headers。
+- 单帧转换从空的 HPACK 动态表开始，不拼接多帧。控制帧、CONTINUATION、未结束的头块或依赖前帧动态表的头块可以单独解析，但不能直接转成消息。服务器在连接内保留动态表并拼接头块。协议格式见 [RFC 9113 §4](https://www.rfc-editor.org/rfc/rfc9113.html#section-4)。
 
 ## chttp 简易 HTTP/1.1 和 HTTP/2 服务器
 
@@ -135,14 +156,27 @@ curl --http2-prior-knowledge -i http://127.0.0.1:8080/hello
 #include "chttp.h"
 ```
 
-在调用 `chttp_server_start` 或 `chttp_server_run` 前设置 `server.tls`。下例的 `der` 和 `der_len` 是单张 DER 证书及其字节长度，`key` 是已经读取的 32 字节大端私钥标量。传入的私钥不能是整个 PEM、SEC1 或 PKCS#8 文件。
+在调用 `chttp_server_start` 或 `chttp_server_run` 前，将 `server.tls` 指向 `chttp_tls_config_t` 数组，`server.tls_cnt` 为元素数。链接 libcds 并显式指定套件时还需包含 `passwd.h`。示例中每个 `der` 为单张 DER 证书，`key_a` 和 `key_b` 分别是对应的 32 字节大端私钥标量，不能传入整个 PEM、SEC1 或 PKCS#8 文件。
 
 ```c
-chttp_tls_config_t tls={.certificate={(const char *)der,der_len}};
-for(size_t i=0;i<sizeof(tls.private_key);i++){
-    tls.private_key[i]=key[i];
+chttp_tls_config_t tls[]={
+    {
+        .certificate={(const char *)der_a,der_a_len},
+        .server_name="api.example.org",
+        .suite=&pas_tls13_aes256_gcm_sha384
+    },
+    {
+        .certificate={(const char *)der_b,der_b_len},
+        .server_name=NULL,
+        .suite=&pas_tls13_aes128_gcm_sha256
+    }
+};
+for(size_t i=0;i<32;i++){
+    tls[0].private_key[i]=key_a[i];
+    tls[1].private_key[i]=key_b[i];
 }
-server.tls=&tls;
+server.tls=tls;
+server.tls_cnt=sizeof(tls)/sizeof(tls[0]);
 if(chttp_server_start(&server,"127.0.0.1",8443)){
     return 1;
 }
@@ -150,8 +184,10 @@ getchar();
 return chttp_server_stop(&server);
 ```
 
-- 配置、私钥和证书内存在停止前须保持有效且只读。调用者负责保护并在使用后清理私钥。启动时检查证书中的未压缩 P-256 公钥是否与私钥匹配。证书最大 16 KiB，信任链、有效期和主机名由客户端验证。未编译 P-256 支持时，配置 TLS 会导致启动失败。只有 `server.tls=NULL` 使用明文。
-- 实验性 TLS 1.3 服务端支持 TLS_AES_128_GCM_SHA256、P-256 ECDHE、ECDSA P-256/SHA-256、HelloRetryRequest、HTTP/1.1 和 HTTP/2。客户端提供 ALPN 时必须包含 `h2` 或 `http/1.1`。每个 ClientHello 限 16 KiB。仅发送一张证书，不支持中间证书链、客户端证书、会话恢复、0-RTT 或密钥更新。握手或认证异常时关闭连接。
+- 按 ClientHello 的 [SNI](https://www.rfc-editor.org/rfc/rfc6066.html#section-3) 匹配 `server_name`，忽略大小写，使用不含端口、通配符和尾点的 ASCII 域名。缺少 SNI 或域名未匹配时使用唯一的 NULL 默认项，未配置默认项则拒绝握手。重复名称或多个默认项会导致启动失败。HTTP 的 Host 白名单仍独立检查。
+- 每项选择一个套件，`suite=NULL` 默认使用 AES-128-GCM/SHA-256。客户端必须支持命中项的套件，服务器不会改用其他证书。非空 `tls` 且 `tls_cnt=0` 兼容旧的单配置写法。明文模式下两个字段均置零。
+- 配置、私钥和证书内存在停止前须保持有效且只读。调用者负责保护并在使用后清理私钥。启动时检查证书中的未压缩 P-256 公钥是否与私钥匹配。证书最大 16 KiB，信任链、有效期和主机名由客户端验证。未编译 P-256 支持时，配置 TLS 会导致启动失败。
+- 实验性 TLS 1.3 服务端支持 TLS_AES_128_GCM_SHA256、TLS_AES_256_GCM_SHA384、P-256 ECDHE、ECDSA P-256/SHA-256、HelloRetryRequest、HTTP/1.1 和 HTTP/2。客户端提供 ALPN 时必须包含 `h2` 或 `http/1.1`。每个 ClientHello 限 16 KiB。仅发送一张证书，不支持中间证书链、客户端证书、会话恢复、0-RTT 或密钥更新。握手或认证异常时关闭连接。
 - 此实现和底层私钥运算未经独立安全审计，主要用于本地开发和互操作测试，不建议用于生产密钥或公网服务。
 
 ## qjson 原地解析
@@ -208,11 +244,37 @@ int main(void){
 - `pas_aes_encode(data,len,key,key_len,nonce,&out_len)` 使用 AES-GCM，密钥为 16、24 或 32 字节。同一密钥下每次加密必须使用不同的 12 字节 nonce，并单独保存。输出为二进制密文后接 16 字节认证标签，不含 nonce，无附加认证数据。`pas_aes_decode` 参数相同，传入含标签的总长度，认证失败返回 NULL。`pas_aes_check` 省略最后一个参数，只验证标签。
 - `pas_random_secure(buf,len)` 填满缓冲区返回 1，失败返回 0。x86 GCC/Clang 启用 `-mrdseed` 时先检查 CPU 并尝试 RDSEED，再使用系统随机源（Linux getrandom、Unix /dev/urandom、Windows BCryptGenRandom，Windows 需链接 bcrypt）。`pas_random(buf,len)` 在安全来源全部失败时使用时间种子填充并返回 -1，结果可预测且可能重复。生成密钥时只用安全接口并检查返回值。
 
+### 通用认证加密接口
+
+`pas_cipher_algorithm_t` 保存算法类型 `type`、密钥长度 `key_len` 和 `encode`、`decode` 回调。内置描述为 `pas_aes128_gcm`、`pas_aes192_gcm`、`pas_aes256_gcm`，密钥长度分别为 16、24、32 字节。算法描述在使用期间须保持有效且只读。每个 `pas_cipher_t` 单独保存算法指针和最多 32 字节的密钥副本。
+
+```c
+pas_cipher_t cipher={0};
+if(!pas_cipher_init(&cipher,&pas_aes256_gcm,key,32)){
+    return 1;
+}
+size_t n=0,m=0;
+unsigned char *encrypted=pas_cipher_encode(&cipher,data,len,nonce,NULL,0,&n);
+unsigned char *plain=NULL;
+if(encrypted){
+    plain=pas_cipher_decode(&cipher,encrypted,n,nonce,NULL,0,&m);
+}
+pas_cipher_clear(&cipher);
+free(encrypted);
+if(!plain){
+    return 1;
+}
+/* 按 m 字节使用解密结果。 */
+free(plain);
+```
+
+`pas_cipher_init` 成功返回 1，失败返回 0 且不改变原上下文。加解密结果由调用者 free，失败返回 NULL。示例中的 nonce 为 12 字节，同一密钥下每次加密都必须使用新的值。需要附加认证数据时将两处 `NULL,0` 换成同一份 AAD 和字节长度。`pas_cipher_clear` 清除上下文里的密钥副本，不清理调用者原始密钥。
+
 ### TLS 1.2 / 1.3 密码算法
 
 **使用 P-256、ECDH、ECDSA 或 RSA 时，必须在首次包含 `passwd.h` 前包含 `number.h`。** 声明和实现均按这个顺序启用。未包含 `number.h` 时，这些接口不可用，其他算法仍可独立使用。直接编译源码时，在一个 `.c` 中定义 `NUMBER_IMPLEMENTATION` 并包含 `number.h`，允许和 `PASSWD_IMPLEMENTATION` 分处不同文件。联用 `darray.h` 时顺序为 `darray.h` → `number.h` → `passwd.h`。
 
-`passwd.h` 提供 SHA-256 套件的基础运算。直接使用基础运算时，调用者负责握手、转录消息、记录序号和 nonce 构造、证书链与身份验证。除 GCM 和 TLS 记录的分配接口外，下列函数由调用者提供独立输出缓冲区，成功返回 1，失败返回 0。失败时丢弃输出。密钥、摘要、签名和共享秘密都按二进制传递。
+`passwd.h` 提供 SHA-256 和 SHA-384 套件的基础运算。直接使用基础运算时，调用者负责握手、转录消息、记录序号和 nonce 构造、证书链与身份验证。除 GCM 和 TLS 记录的分配接口外，下列函数由调用者提供独立输出缓冲区，成功返回 1，失败返回 0。失败时丢弃输出。密钥、摘要、签名和共享秘密都按二进制传递。
 
 | 用途 | 接口与约定 |
 |---|---|
@@ -226,7 +288,9 @@ int main(void){
 | ECDSA | `pas_ecdsa_sha256_sign(priv,data,n,sig,&len)` 需要至少 72 字节签名缓冲区，返回实际 DER 长度。`pas_ecdsa_sha256_verify(pub,data,n,sig,len)` 验证 DER 签名。 |
 | RSA | `pas_rsa_pss_sha256_sign(mod,bytes,e,priv,data,len,sig)` 和 `pas_rsa_pss_sha256_verify(mod,bytes,e,data,len,sig,slen)` 使用 MGF1-SHA256 和 32 字节盐。将 pss 换成 pkcs1 可处理 PKCS#1 v1.5 签名。模数长度 bytes 为 256 至 512 的 4 字节倍数，最高位置 1。模数、私有指数和签名均为 bytes 字节大端，公有指数为 32 位无符号整数。 |
 
-记录接口使用 AES-128-GCM，type 为 unsigned char，取 21（警报）、22（握手）或 23（应用数据）。按 [TLS 1.3 记录格式](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2) 处理。每个方向、握手阶段和应用阶段分别使用独立的流量秘密和状态，序号从 0 开始，成功后自动递增。不得复制状态重用序号或用同一秘密重新初始化。单条明文最多 16384 字节，每把密钥最多处理 2^24 条记录。失败时终止该连接。
+`pas_tls13_suite_t` 记录套件编号、摘要长度、对称密码描述、摘要和 HMAC 回调。选择内置套件 `&pas_tls13_aes128_gcm_sha256` 或 `&pas_tls13_aes256_gcm_sha384`，分别使用 32 或 48 字节的流量秘密和摘要。套件编号见 [RFC 8446 附录 B.4](https://www.rfc-editor.org/rfc/rfc8446.html#appendix-B.4)。`pas_tls13_keys_ex(&keys,suite,secret)` 初始化对应记录状态。`pas_tls13_expand_label_ex` 和 `pas_tls13_derive_secret_ex` 将 suite 放在原参数列表之前，派生秘密的输出缓冲区至少为 `suite->hash_len` 字节。不带 `_ex` 的原接口继续使用 SHA-256。记录状态的密钥字段由 `keys.key` 移至 `keys.cipher.key`。结构体布局已变化，升级时需重新编译库及使用方。
+
+记录接口的 type 为 unsigned char，取 21（警报）、22（握手）或 23（应用数据）。按 [TLS 1.3 记录格式](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2) 处理。每个方向、握手阶段和应用阶段分别使用独立的流量秘密和状态，序号从 0 开始，成功后自动递增。不得复制状态重用序号或用同一秘密重新初始化。单条明文最多 16384 字节，每把密钥最多处理 2^24 条记录。失败时终止该连接。
 
 签名接口内部对消息做一次 SHA-256。TLS 1.3 的 CertificateVerify 使用 RSA-PSS 或 ECDSA，PKCS#1 v1.5 仅用于证书签名验证。RSA 接口接收已有密钥参数，不解析 PEM 或生成密钥。私钥运算未经独立侧信道审计，RSA 未实现盲化，避免用于生产密钥。
 
