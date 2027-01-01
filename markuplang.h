@@ -36,6 +36,12 @@ html_t *html_load(const char *filename);
 html_t *html_load_from(const char *file);
 void html_unload(html_t *file);
 
+/* 从文件或以 '\0' 结尾的字符串解析 Markdown 子集，返回独立的 HTML 节点树。
+   支持 # 标题、段落、单层列表和引用、分隔线、围栏代码及常见行内标记。
+   原始 HTML 作为文本。失败返回 NULL，成功后用 html_unload 释放。 */
+html_t *markdown_load(const char *filename);
+html_t *markdown_load_from(const char *file);
+
 #ifdef MARKUPLANG_IMPLEMENTATION
 
 #include <stdint.h>
@@ -567,6 +573,298 @@ html_t *html_load(const char *filename){
         return NULL;
     }
     html_t *doc=html_load_from(file);
+    free(file);
+    return doc;
+}
+
+/* 节点一创建就挂到父节点上，解析中途失败也能统一释放。 */
+static html_element_t *markdown_add(html_element_t *parent,size_t *capacity,const char *tag){
+    html_element_t *node=html_add_node(
+        &parent->content,&parent->content_size,capacity,tag?HTML_ELEMENTS:HTML_STRING
+    );
+    if(node&&tag){
+        node->tag=html_copy_text(tag,tag+strlen(tag),0);
+        if(!node->tag){
+            return NULL;
+        }
+    }
+    return node;
+}
+
+static int markdown_text(html_element_t *parent,size_t *capacity,const char *p,const char *end){
+    if(p==end){
+        return 1;
+    }
+    html_element_t *node=markdown_add(parent,capacity,NULL);
+    if(!node){
+        return 0;
+    }
+    node->text=html_copy_text(p,end,0);
+    return node->text!=NULL;
+}
+
+static int markdown_attr(html_element_t *node,const char *key,const char *p,const char *end){
+    size_t capacity=node->size;
+    html_attribute_t *items=html_reserve(node->attr,&capacity,node->size+1,sizeof(*items));
+    if(!items){
+        return 0;
+    }
+    node->attr=items;
+    html_attribute_t *attr=&items[node->size++];
+    attr->key=html_copy_text(key,key+strlen(key),0);
+    attr->content=html_copy_text(p,end,0);
+    return attr->key&&attr->content;
+}
+
+static const char *markdown_find(const char *p,const char *end,char marker,int width){
+    while(end-p>=width){
+        if(*p=='\\'&&marker!='`'&&end-p>=2){
+            p+=2;
+            continue;
+        }
+        if(*p==marker&&(width==1||p[1]==marker)){
+            return p;
+        }
+        p++;
+    }
+    return NULL;
+}
+
+static int markdown_inline(html_element_t *parent,size_t *capacity,const char *p,const char *end,size_t depth){
+    const char *start=p;
+    while(p<end){
+        if(*p=='\\'&&end-p>=2&&strchr("\\`*_[]()!#>+-~",p[1])){
+            if(!markdown_text(parent,capacity,start,p)){
+                return 0;
+            }
+            start=p+1;
+            p+=2;
+            continue;
+        }
+        int image=*p=='!'&&end-p>=2&&p[1]=='[';
+        int link=image||*p=='[';
+        int code=*p=='`';
+        int width=image||(!code&&!link&&end-p>=2&&p[1]==*p)?2:1;
+        if(!link&&!code&&*p!='*'&&*p!='_'&&(*p!='~'||width!=2)){
+            p++;
+            continue;
+        }
+        const char *body=p+width;
+        const char *close=markdown_find(body,end,link?']':*p,link?1:width);
+        if(!close||(!link&&close==body)){
+            p=body;
+            continue;
+        }
+        const char *after=close+1;
+        const char *tag=code?"code":*p=='~'?"del":width==2?"strong":"em";
+        if(link){
+            if(after==end||*after!='('||!(after=markdown_find(after+1,end,')',1))){
+                p=body;
+                continue;
+            }
+            tag=image?"img":"a";
+            after++;
+        }else{
+            after=close+width;
+        }
+        if(depth>=HTML_MAX_DEPTH||!markdown_text(parent,capacity,start,p)){
+            return 0;
+        }
+        html_element_t *node=markdown_add(parent,capacity,tag);
+        if(!node||(link&&!markdown_attr(node,image?"src":"href",close+2,after-1))){
+            return 0;
+        }
+        size_t children=0;
+        if(image){
+            if(!markdown_attr(node,"alt",body,close)){
+                return 0;
+            }
+        }else if(code){
+            if(!markdown_text(node,&children,body,close)){
+                return 0;
+            }
+        }else if(!markdown_inline(node,&children,body,close,depth+1)){
+            return 0;
+        }
+        start=p=after;
+    }
+    return markdown_text(parent,capacity,start,end);
+}
+
+static const char *markdown_skip_space(const char *p,const char *end){
+    while(p<end&&(*p==' '||*p=='\t')){
+        p++;
+    }
+    return p;
+}
+
+static int markdown_fence(html_element_t *root,size_t *capacity,const char **cursor,const char *marker,size_t width){
+    html_element_t *pre=markdown_add(root,capacity,"pre");
+    size_t children=0;
+    html_element_t *code=pre?markdown_add(pre,&children,"code"):NULL;
+    if(!code){
+        return 0;
+    }
+    const char *start=*cursor;
+    const char *p=start;
+    while(*p){
+        const char *end=p+strcspn(p,"\n");
+        const char *q=markdown_skip_space(p,end);
+        const char *run=q;
+        while(q<end&&*q==*marker){
+            q++;
+        }
+        *cursor=end+(*end!=0);
+        if((size_t)(q-run)>=width&&markdown_skip_space(q,end)==end){
+            break;
+        }
+        p=*cursor;
+    }
+    children=0;
+    return markdown_text(code,&children,start,p);
+}
+
+static int markdown_rule(const char *p,const char *end){
+    if(!strchr("-*_",*p)){
+        return 0;
+    }
+    char marker=*p;
+    size_t count=0;
+    while(p<end&&*p==marker){
+        count++;
+        p=markdown_skip_space(p+1,end);
+    }
+    return count>=3&&p==end;
+}
+
+static int markdown_blocks(html_element_t *root,const char *p){
+    static const char newline[]="\n";
+    size_t capacity=0,children=0;
+    html_element_t *active=NULL;
+    while(*p){
+        const char *end=p+strcspn(p,"\n");
+        const char *line=markdown_skip_space(p,end);
+        p=end+(*end!=0);
+        if(line==end){
+            active=NULL;
+            continue;
+        }
+        const char *q=line;
+        while(q<end&&*q==*line){
+            q++;
+        }
+        size_t width=(size_t)(q-line);
+        if((*line=='`'||*line=='~')&&width>=3){
+            active=NULL;
+            if(!markdown_fence(root,&capacity,&p,line,width)){
+                return 0;
+            }
+            continue;
+        }
+        if(markdown_rule(line,end)){
+            active=NULL;
+            if(!markdown_add(root,&capacity,"hr")){
+                return 0;
+            }
+            continue;
+        }
+        if(*line=='#'&&width<=6&&(q==end||*q==' '||*q=='\t')){
+            char heading[]="h1";
+            heading[1]=(char)('0'+width);
+            html_element_t *node=markdown_add(root,&capacity,heading);
+            children=0;
+            if(!node||!markdown_inline(node,&children,markdown_skip_space(q,end),end,1)){
+                return 0;
+            }
+            active=NULL;
+            continue;
+        }
+        const char *tag="p";
+        q=line;
+        while(q<end&&*q>='0'&&*q<='9'){
+            q++;
+        }
+        if(*line=='>'){
+            tag="blockquote";
+            line=markdown_skip_space(line+1,end);
+        }else if(end-line>=2&&strchr("-*+",*line)&&strchr(" \t",line[1])){
+            tag="ul";
+            line=markdown_skip_space(line+1,end);
+        }else if(q>line&&end-q>=2&&*q=='.'&&strchr(" \t",q[1])){
+            tag="ol";
+            line=markdown_skip_space(q+1,end);
+        }
+        if(!active||strcmp(active->tag,tag)!=0){
+            active=markdown_add(root,&capacity,tag);
+            children=0;
+            if(!active){
+                return 0;
+            }
+        }
+        if(strcmp(tag,"ul")==0||strcmp(tag,"ol")==0){
+            html_element_t *item=markdown_add(active,&children,"li");
+            size_t count=0;
+            if(!item||!markdown_inline(item,&count,line,end,2)){
+                return 0;
+            }
+        }else{
+            if(active->content_size&&!markdown_text(active,&children,newline,newline+1)){
+                return 0;
+            }
+            if(!markdown_inline(active,&children,line,end,1)){
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+html_t *markdown_load_from(const char *file){
+    if(!file){
+        html_log_err("markdown_load_from: file is NULL\n");
+        return NULL;
+    }
+    const char *p=strncmp(file,"\xef\xbb\xbf",3)==0?file+3:file;
+    char *buffer=html_copy_text(p,p+strlen(p),0);
+    if(!buffer){
+        return NULL;
+    }
+    /* 统一换行符，代码块也保留行尾换行。 */
+    char *out=buffer;
+    for(char *s=buffer;*s;s++){
+        char c=*s;
+        *out++=c=='\r'?'\n':c;
+        if(c=='\r'&&s[1]=='\n'){
+            s++;
+        }
+    }
+    *out='\0';
+    html_element_t root={0};
+    html_t *doc=malloc(sizeof(*doc));
+    if(!doc||!markdown_blocks(&root,buffer)){
+        html_log_err("markdown_load_from: allocation failed or nesting too deep\n");
+        html_free_nodes(root.content,root.content_size);
+        free(doc);
+        doc=NULL;
+    }else{
+        *doc=(html_t){root.content,root.content_size};
+    }
+    free(buffer);
+    return doc;
+}
+
+html_t *markdown_load(const char *filename){
+    FILE *fp=filename?fopen(filename,"rb"):NULL;
+    if(!fp){
+        html_log_err("markdown_load: cannot open file\n");
+        return NULL;
+    }
+    char *file=html_read_file(fp);
+    fclose(fp);
+    if(!file){
+        return NULL;
+    }
+    html_t *doc=markdown_load_from(file);
     free(file);
     return doc;
 }

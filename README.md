@@ -36,7 +36,7 @@
    - `rbtree_find` 和 `rbtree_at` 返回节点里那份键值对的地址（归树所有，不要free）；`rbtree_size` 是节点总数，`rbtree_at(t,i)` 按比较函数的顺序取第i个（从0起）
    - 已知限制：键值负载按`size_t`对齐（64位下是8字节），对齐要求更高的类型不要直接当键值；没有迭代器，按名次取用`rbtree_at`
 
-5. markuplang.h：HTML 文档和片段解析
+5. markuplang.h：HTML 文档、片段和 Markdown 解析
 
 6. qjson.h：在可写缓冲区中原地解析 JSON
 
@@ -304,6 +304,23 @@ free(plain);
 - `html_t.elements` 按源文件顺序保存根节点。`HTML_ELEMENTS` 节点用 `tag` 保存标签名、用 `attr` 和 `size` 保存属性、用 `content` 和 `content_size` 保存子节点。`HTML_STRING` 节点用 `text` 保存文本，保留空白。标签名和属性名中的 ASCII 大写字母会转成小写。重复属性保留首项，省略值时属性的 `content` 为 `NULL`，显式空值为 `""`。
 - 支持单双引号和无引号属性值、空元素及 `/>`、注释和 DOCTYPE。注释和 DOCTYPE 在解析时跳过。`script`、`style` 等元素的正文保留原文，`title`、`textarea` 的正文仍解码字符引用。文本和属性支持带分号的十进制、十六进制字符引用，以及 `amp`、`lt`、`gt`、`quot`、`apos`、`nbsp`、`copy`、`reg`、`trade`、`ndash`、`mdash`、`hellip`。其余引用原样保留。
 - 解析按标签嵌套构建树，最多嵌套 256 层。支持段落、列表项和定义列表项（`p`、`li`、`dt`、`dd`）的常见隐式闭合。带引号的属性值后允许紧接下一个属性，空元素的多余结束标签会被忽略。`<button/>` 按按钮开始标签处理，按钮文字保留到 `</button>`。其余元素仍按显式嵌套解析，尚未实现完整浏览器纠错规则和 SVG/MathML 命名空间。文件按字节读取，支持 UTF-8 BOM，且不做编码转换。
+
+## Markdown 解析
+
+与 HTML 共用 `markuplang.h` 和 `MARKUPLANG_IMPLEMENTATION`。`markdown_load(filename)` 读取文件，`markdown_load_from(text)` 读取以 `\0` 结束的字符串。成功返回独立的 `html_t *`，空输入返回空树。参数为空指针、文件读取失败、文件含 NUL、分配失败或元素嵌套超过 256 层时返回 `NULL`。
+
+```c
+html_t *doc=markdown_load_from("# 标题\n\n正文含 **粗体**");
+if(doc){
+    /* 两个根节点分别为 h1 和 p，p 的第二个子节点为 strong。 */
+    html_unload(doc);
+}
+```
+
+- 支持一到六个 `#` 的标题、段落、分隔线（`---`、`***`、`___`）、单层引用（`>`）和列表（`-`、`+`、`*` 或数字加点）。连续同类列表行生成一个 `ul` 或 `ol`，每行一个 `li`，忽略起始编号。连续段落行或引用行用换行符连接，引用内容直接放在 `blockquote` 下。
+- 三个以上反引号或波浪号围起的代码生成 `pre` 下的 `code`，忽略语言标记，未闭合时读取到末尾。支持 UTF-8 BOM，CRLF 和 CR 统一为 LF。
+- 行内支持星号或下划线强调和加粗、双波浪号删除线、单反引号代码、`[文字](地址)` 和 `![说明](地址)`，分别映射为 `em`、`strong`、`del`、`code`、`a[href]` 和 `img[src,alt]`。可用反斜杠转义常用标记。原始 HTML 和实体保留为文本，链接地址未经安全过滤。
+- 仅支持上述子集。行内标记按行寻找首个匹配的结束符，不处理复杂嵌套、链接标题、嵌套括号地址、表格、缩进层级或完整 CommonMark 规则。
 
 ## 安装及使用
 
