@@ -14,6 +14,14 @@ typedef struct {
 }chttp_header_t;
 
 typedef struct {
+    size_t length;
+    unsigned char type,flags;
+    unsigned long stream_id,promised_stream_id;
+    const unsigned char *payload;
+    chttp_str_t header_block;
+}chttp_frame_t;
+
+typedef struct {
     chttp_str_t method;
     chttp_str_t request_target;
     chttp_str_t http;
@@ -30,7 +38,12 @@ typedef struct {
     int response; /* 正数为响应，负数为请求，0 自动判断 */
     int status_code;
     chttp_str_t reason_phrase;
+    chttp_frame_t frame;
 }chttp_t;
+
+/* 恰好一帧 HTTP/2。成功覆盖 out，DATA 写入 body，头块保留 HPACK
+ * 编码，切片借用输入。失败返回 1 且不修改 out。旧 headers 由调用者先释放。 */
+int chttp_parse_frame(chttp_t *out,const void *data,size_t len);
 
 /* response 为 0 时按 HTTP/ 前缀判断，成功回填 1 或 -1。
  * len 按字节计，切片借用 data；除 1xx、204、304 外，空行后全部算正文。
@@ -58,18 +71,26 @@ typedef struct {
     chttp_server_handler_func handler;
 }chttp_server_rule_t;
 
+/* 单张 DER 编码的 P-256 证书和对应的 32 字节大端私钥。 */
+typedef struct {
+    chttp_str_t certificate;
+    unsigned char private_key[32];
+}chttp_tls_config_t;
+
 typedef struct {
     const char **host;
     size_t host_cnt;
     chttp_server_rule_t *rules;
     size_t rule_cnt;
     const char *root;
+    const chttp_tls_config_t *tls; /* NULL 为明文，否则要求 number.h → passwd.h → chttp.h */
 }chttp_server_t;
 
 /* POSIX.1-2008、-pthread。启动成功返回 0，失败返回 1。address 为 NULL 时
  * 监听通配地址。配置在运行期间须保持有效且只读。host_cnt 为 0 不限制
  * 主机名。按顺序匹配路径或含查询串的目标，未命中时从 root 查找文件。
- * 每连接仅处理一次 HTTP/1.1 GET 或 HEAD，回调收到路径和查询串。 */
+ * GET/HEAD 共用回调，传入路径和查询串。HTTP/1.1 单次请求；HTTP/2
+ * 支持明文连接前言或 TLS ALPN h2，同一连接顺序处理请求。 */
 int chttp_server_start(const chttp_server_t *server,const char *address,unsigned short port);
 /* 阻塞版本，其他线程成功停止服务后返回 0，启动失败返回 1。 */
 int chttp_server_run(const chttp_server_t *server,const char *address,unsigned short port);
@@ -95,6 +116,94 @@ int chttp_server_stop(const chttp_server_t *server);
 
 #define CHTTP_CRLF(p,len) \
     ((len)>=2&&(p)[0]=='\r'&&(p)[1]=='\n')
+
+static unsigned long chttp_u32(const unsigned char *p){
+    return ((unsigned long)p[0]<<24)|((unsigned long)p[1]<<16)|(p[2]*256u+p[3]);
+}
+
+/* 保留原始载荷，另给出已去掉填充和可选前缀的头块或数据。 */
+static int chttp_frame_payload(chttp_t *msg){
+    chttp_frame_t *f=&msg->frame;
+    const unsigned char *p=f->payload;
+    size_t n=f->length;
+    if((f->flags&8)&&(f->type==0||f->type==1||f->type==5)){
+        if(!n||p[0]>=n){
+            return 1;
+        }
+        n-=1u+*p++;
+    }
+    switch(f->type){
+    case 0:
+        msg->body=p;
+        msg->body_len=n;
+        return !f->stream_id;
+    case 2:
+        return !f->stream_id||n!=5||(chttp_u32(p)&0x7fffffffUL)==f->stream_id;
+    case 3:
+        return !f->stream_id||n!=4;
+    case 4:
+        if(f->stream_id||n%6||((f->flags&1)&&n)){
+            return 1;
+        }
+        for(size_t i=0;i<n;i+=6){
+            unsigned id=p[i]*256u+p[i+1];
+            unsigned long v=chttp_u32(p+i+2);
+            if((id==2&&v>1)||(id==4&&v>0x7fffffffUL)||(id==5&&(v<16384||v>16777215))){
+                return 1;
+            }
+        }
+        return 0;
+    case 6:
+        return f->stream_id||n!=8;
+    case 7:
+        return f->stream_id||n<8;
+    case 8:
+        return n!=4||!(chttp_u32(p)&0x7fffffffUL);
+    case 1:
+        if(f->flags&32){
+            if(n<5||(chttp_u32(p)&0x7fffffffUL)==f->stream_id){
+                return 1;
+            }
+            p+=5;
+            n-=5;
+        }
+        break;
+    case 5:
+        if(n<4||!(chttp_u32(p)&0x7fffffffUL)){
+            return 1;
+        }
+        f->promised_stream_id=chttp_u32(p)&0x7fffffffUL;
+        p+=4;
+        n-=4;
+        break;
+    case 9:
+        break;
+    default:
+        return 0;
+    }
+    f->header_block=(chttp_str_t){(const char *)p,n};
+    return !f->stream_id;
+}
+
+int chttp_parse_frame(chttp_t *out,const void *data,size_t len){
+    const unsigned char *p=data;
+    if(!out||!p||len<9){
+        chttp_log_err("chttp_parse_frame: missing frame header\n");
+        return 1;
+    }
+    chttp_t msg={.version_major=2,.http={"HTTP",4}};
+    msg.frame.length=(size_t)p[0]*65536+p[1]*256u+p[2];
+    msg.frame.type=p[3];
+    msg.frame.flags=p[4];
+    msg.frame.stream_id=chttp_u32(p+5)&0x7fffffffUL;
+    msg.frame.payload=p+9;
+    if(msg.frame.length!=len-9||chttp_frame_payload(&msg)){
+        chttp_log_err("chttp_parse_frame: invalid frame size, stream or payload\n");
+        return 1;
+    }
+    *out=msg;
+    return 0;
+}
 
 /* 返回首行占用的字节数，0 表示失败。 */
 static size_t chttp_request_line(chttp_t *result,const char *request,size_t len){
@@ -429,10 +538,25 @@ chttp_str_t chttp_create_message(chttp_t *in){
 
 #define CHTTP_HEADER_LIMIT 16384
 
+/* 每连接只处理一个活动流；HPACK 动态表和连接窗口跨请求保留。 */
+typedef struct {
+    unsigned char input[16384],frame[16393],block[CHTTP_HEADER_LIMIT],table[4096];
+    char text[CHTTP_HEADER_LIMIT];
+    chttp_header_t fields[256];
+    size_t begin,available,pos,end,used,count,table_len,limit,remaining;
+    unsigned long stream;
+    long long window,initial,credit;
+    int head,failed,reset,encrypted;
+}chttp_h2_t;
+
 typedef struct {
     int fd;
     int file;
+    chttp_h2_t *h2;
     chttp_header_t *headers;
+#ifdef PASSWD_HAS_P256
+    struct chttp_tls_t *tls;
+#endif
 }chttp_connection_t;
 
 typedef struct chttp_listener_t {
@@ -446,14 +570,14 @@ typedef struct chttp_listener_t {
     int root;
 }chttp_listener_t;
 
-static int chttp_send_all(int fd,const char *data,size_t len){
+static int chttp_send_raw(int fd,const char *data,size_t len){
     while(len){
         ssize_t n=send(fd,data,len>65536?65536:len,0);
         if(n<0&&errno==EINTR){
             continue;
         }
         if(n<=0){
-            chttp_log_err("chttp_send_all: send failed\n");
+            chttp_log_err("chttp_send_raw: send failed\n");
             return 1;
         }
         data+=n;
@@ -462,7 +586,685 @@ static int chttp_send_all(int fd,const char *data,size_t len){
     return 0;
 }
 
-static int chttp_send_headers(int fd,int code,size_t len,const char *type){
+#ifdef PASSWD_HAS_P256
+/* TLS 1.3 单套件。转录仅包含握手消息，不包含记录头和兼容 CCS。 */
+typedef struct chttp_tls_t {
+    unsigned char transcript[49152],record[16645],plain[16384];
+    size_t used;
+    unsigned char sid[32],random[32],peer[65],shared[32],priv[32];
+    size_t sid_len;
+    int version,group,signature,share,alpn,retry,failed;
+    unsigned char secret[32],client[32],server[32],finished[32];
+    pas_tls13_keys_t rx,tx;
+}chttp_tls_t;
+
+static void chttp_tls_wipe(chttp_tls_t *tls){
+    volatile unsigned char *p=(volatile unsigned char *)tls;
+    for(size_t i=0;i<sizeof(*tls);i++){
+        p[i]=0;
+    }
+    free(tls);
+}
+
+static unsigned chttp_u16(const unsigned char *p){
+    return p[0]*256u+p[1];
+}
+
+/* 只定位叶证书的 SubjectPublicKeyInfo；证书链与主机名由客户端验证。 */
+static int chttp_der_take(chttp_str_t *src,unsigned tag,chttp_str_t *out){
+    const unsigned char *p=(const unsigned char *)src->data;
+    if(src->len<2||p[0]!=tag){
+        return 1;
+    }
+    size_t size=p[1],offset=2;
+    if(size>=128){
+        size_t count=size-128;
+        if(!count||count>2||src->len<2+count||!p[2]){
+            return 1;
+        }
+        size=count==1?p[2]:chttp_u16(p+2);
+        if(size<128){
+            return 1;
+        }
+        offset+=count;
+    }
+    if(size>src->len-offset){
+        return 1;
+    }
+    if(out){
+        *out=(chttp_str_t){src->data+offset,size};
+    }
+    src->data+=offset+size;
+    src->len-=offset+size;
+    return 0;
+}
+
+static int chttp_tls_identity(const chttp_tls_config_t *cfg){
+    static const unsigned char algorithm[]={
+        0x06,7,0x2a,0x86,0x48,0xce,0x3d,2,1,
+        0x06,8,0x2a,0x86,0x48,0xce,0x3d,3,1,7
+    };
+    chttp_str_t data=cfg->certificate,cert,tbs,key,alg,bits;
+    if(!data.data||data.len>16384||chttp_der_take(&data,48,&cert)||data.len||
+        chttp_der_take(&cert,48,&tbs)||chttp_der_take(&cert,48,NULL)||
+        chttp_der_take(&cert,3,NULL)||cert.len){
+        return 1;
+    }
+    if(tbs.len&&(unsigned char)tbs.data[0]==0xa0&&chttp_der_take(&tbs,0xa0,NULL)){
+        return 1;
+    }
+    if(chttp_der_take(&tbs,2,NULL)){
+        return 1;
+    }
+    /* 跳过签名算法、签发者、有效期和主体。 */
+    for(int i=0;i<4;i++){
+        if(chttp_der_take(&tbs,48,NULL)){
+            return 1;
+        }
+    }
+    unsigned char pub[65];
+    return chttp_der_take(&tbs,48,&key)||chttp_der_take(&key,48,&alg)||
+        alg.len!=sizeof(algorithm)||memcmp(alg.data,algorithm,alg.len)||
+        chttp_der_take(&key,3,&bits)||key.len||bits.len!=66||bits.data[0]||
+        !pas_p256_public(cfg->private_key,pub)||memcmp(pub,bits.data+1,65);
+}
+
+static void chttp_put16(unsigned char *p,size_t n){
+    p[0]=(unsigned char)(n>>8);
+    p[1]=(unsigned char)n;
+}
+
+static void chttp_put24(unsigned char *p,size_t n){
+    p[0]=(unsigned char)(n>>16);
+    chttp_put16(p+1,n);
+}
+
+static int chttp_read_exact(int fd,unsigned char *p,size_t n){
+    while(n){
+        ssize_t got=recv(fd,p,n,0);
+        if(got<0&&errno==EINTR){
+            continue;
+        }
+        if(got<=0){
+            return 1;
+        }
+        p+=got;
+        n-=(size_t)got;
+    }
+    return 0;
+}
+
+static int chttp_tls_read(int fd,chttp_tls_t *tls,int type,size_t *len){
+    unsigned char *p=tls->record;
+    for(unsigned skipped=0;skipped<8;skipped++){
+        if(chttp_read_exact(fd,p,5)){
+            return 1;
+        }
+        size_t n=chttp_u16(p+3);
+        if(n>sizeof(tls->record)-5||chttp_read_exact(fd,p+5,n)){
+            return 1;
+        }
+        if(p[0]==20&&n==1&&p[5]==1&&(type==1||type==22)&&tls->used){
+            continue;
+        }
+        if(type==1&&p[0]==22&&n&&n<=16384){
+            memcpy(tls->plain,p+5,n);
+            *len=n;
+            return 0;
+        }
+        if(type==1){
+            return 1;
+        }
+        unsigned char inner;
+        unsigned char *data=pas_tls13_decode(&tls->rx,&inner,p,n+5,len);
+        if(!data){
+            return 1;
+        }
+        memcpy(tls->plain,data,*len);
+        free(data);
+        if(inner!=type){
+            return 1;
+        }
+        if(*len){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int chttp_tls_send(int fd,chttp_tls_t *tls,int type,const void *data,size_t len){
+    const unsigned char *p=data;
+    while(len){
+        size_t n=len>16384?16384:len;
+        size_t size;
+        unsigned char *record=pas_tls13_encode(&tls->tx,(unsigned char)type,p,n,&size);
+        if(!record){
+            return 1;
+        }
+        /* send 是取消点，进入前释放临时分配。 */
+        memcpy(tls->record,record,size);
+        free(record);
+        if(chttp_send_raw(fd,(const char *)tls->record,size)){
+            return 1;
+        }
+        p+=n;
+        len-=n;
+    }
+    return 0;
+}
+
+static int chttp_tls_has(const unsigned char *p,size_t n,unsigned value){
+    if(n%2){
+        return 0;
+    }
+    for(size_t i=0;i<n;i+=2){
+        if(chttp_u16(p+i)==value){
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int chttp_tls_extension(chttp_tls_t *tls,unsigned id,const unsigned char *p,size_t n){
+    if(id==43){
+        tls->version=n>=3&&p[0]==n-1&&chttp_tls_has(p+1,n-1,0x0304);
+        return !tls->version;
+    }
+    if(id==42){
+        return 1;
+    }
+    if(id!=10&&id!=13&&id!=51&&id!=16){
+        return 0;
+    }
+    if(n<2||chttp_u16(p)!=n-2){
+        return 1;
+    }
+    p+=2;
+    n-=2;
+    if(id==10||id==13){
+        int ok=chttp_tls_has(p,n,id==10?23:0x0403);
+        if(id==10){
+            tls->group=ok;
+        }else{
+            tls->signature=ok;
+        }
+        return !ok;
+    }
+    if(id==16){
+        while(n){
+            size_t size=*p++;
+            if(!size||size>=n){
+                return 1;
+            }
+            if(size==2&&!memcmp(p,"h2",2)){
+                tls->alpn=2;
+            }else if(!tls->alpn&&size==8&&!memcmp(p,"http/1.1",8)){
+                tls->alpn=1;
+            }
+            p+=size;
+            n-=size+1;
+        }
+        return !tls->alpn;
+    }
+    while(n>=4){
+        size_t size=chttp_u16(p+2);
+        if(!size||size>n-4){
+            return 1;
+        }
+        if(chttp_u16(p)==23){
+            if(tls->share||size!=65||p[4]!=4){
+                return 1;
+            }
+            memcpy(tls->peer,p+4,65);
+            tls->share=1;
+        }
+        p+=size+4;
+        n-=size+4;
+    }
+    return n!=0;
+}
+
+static int chttp_tls_client_hello(chttp_tls_t *tls,const unsigned char *p,size_t n){
+    if(n<41||chttp_u16(p)!=0x0303||p[34]>32||p[34]>n-41){
+        return 1;
+    }
+    if(tls->retry&&(tls->sid_len!=p[34]||memcmp(tls->sid,p+35,p[34])||memcmp(tls->random,p+2,32))){
+        return 1;
+    }
+    memcpy(tls->random,p+2,32);
+    tls->sid_len=p[34];
+    memcpy(tls->sid,p+35,tls->sid_len);
+    p+=35+tls->sid_len;
+    n-=35+tls->sid_len;
+    size_t size=chttp_u16(p);
+    if(size>n-6||!chttp_tls_has(p+2,size,0x1301)){
+        return 1;
+    }
+    p+=size+2;
+    n-=size+2;
+    if(p[0]!=1||p[1]!=0||chttp_u16(p+2)!=n-4){
+        return 1;
+    }
+    p+=4;
+    n-=4;
+    unsigned char seen[8192]={0};
+    tls->version=tls->group=tls->signature=tls->share=tls->alpn=0;
+    while(n>=4){
+        unsigned id=chttp_u16(p);
+        size=chttp_u16(p+2);
+        unsigned mask=1u<<(id%8);
+        if(size>n-4||(seen[id/8]&mask)||chttp_tls_extension(tls,id,p+4,size)){
+            return 1;
+        }
+        seen[id/8]|=mask;
+        p+=4+size;
+        n-=4+size;
+    }
+    return n||!tls->version||!tls->group||!tls->signature||!(seen[51/8]&(1u<<(51%8)));
+}
+
+static int chttp_tls_hello(int fd,chttp_tls_t *tls){
+    unsigned char *p=tls->transcript+tls->used;
+    size_t total=0;
+    do{
+        size_t n;
+        if(chttp_tls_read(fd,tls,1,&n)||n>16384-total){
+            return 1;
+        }
+        memcpy(p+total,tls->plain,n);
+        total+=n;
+    }while(total<4||total<4+(chttp_u32(p)&0xffffffUL));
+    if(p[0]!=1||total!=4+(chttp_u32(p)&0xffffffUL)||chttp_tls_client_hello(tls,p+4,total-4)){
+        return 1;
+    }
+    tls->used+=total;
+    return 0;
+}
+
+static int chttp_tls_server_hello(chttp_tls_t *tls){
+    static const unsigned char retry_random[32]={
+        0xcf,0x21,0xad,0x74,0xe5,0x9a,0x61,0x11,0xbe,0x1d,0x8c,0x02,0x1e,0x65,0xb8,0x91,
+        0xc2,0xa2,0x11,0x16,0x7a,0xbb,0x8c,0x5e,0x07,0x9e,0x09,0xe2,0xc8,0xa8,0x33,0x9c
+    };
+    unsigned char *p=tls->record+5;
+    p[0]=2;
+    chttp_put16(p+4,0x0303);
+    if(!tls->share){
+        if(tls->retry||!pas_sha256_raw(tls->transcript,tls->used,tls->finished)){
+            return 1;
+        }
+        /* 重试时以合成的 message_hash 替换第一条 ClientHello。 */
+        tls->retry=1;
+        memcpy(tls->transcript,"\xfe\0\0\x20",4);
+        memcpy(tls->transcript+4,tls->finished,32);
+        tls->used=36;
+        memcpy(p+6,retry_random,32);
+    }else if(!pas_random_secure(p+6,32)){
+        return 1;
+    }
+    p[38]=(unsigned char)tls->sid_len;
+    memcpy(p+39,tls->sid,tls->sid_len);
+    unsigned char *q=p+39+tls->sid_len;
+    chttp_put16(q,0x1301);
+    q[2]=0;
+    size_t ext=tls->share?79:12;
+    chttp_put16(q+3,ext);
+    chttp_put16(q+5,43);
+    chttp_put16(q+7,2);
+    chttp_put16(q+9,0x0304);
+    chttp_put16(q+11,51);
+    chttp_put16(q+13,ext-10);
+    chttp_put16(q+15,23);
+    if(tls->share){
+        chttp_put16(q+17,65);
+        if(!pas_p256_keygen(tls->priv,q+19)||!pas_p256_ecdh(tls->priv,tls->peer,tls->shared)){
+            return 1;
+        }
+    }
+    size_t n=44+tls->sid_len+ext;
+    chttp_put24(p+1,n-4);
+    memcpy(tls->transcript+tls->used,p,n);
+    tls->used+=n;
+    memcpy(tls->record,"\x16\x03\x03",3);
+    chttp_put16(tls->record+3,n);
+    return 0;
+}
+
+static int chttp_tls_schedule(chttp_tls_t *tls,int app){
+    static const unsigned char zero[32]={0};
+    unsigned char derived[32];
+    if(!app&&!pas_hkdf_extract(zero,32,zero,32,tls->secret)){
+        return 1;
+    }
+    return !pas_tls13_derive_secret(tls->secret,"derived","",0,derived)||
+        !pas_hkdf_extract(derived,32,app?zero:tls->shared,32,tls->secret)||
+        !pas_tls13_derive_secret(tls->secret,app?"c ap traffic":"c hs traffic",tls->transcript,tls->used,tls->client)||
+        !pas_tls13_derive_secret(tls->secret,app?"s ap traffic":"s hs traffic",tls->transcript,tls->used,tls->server)||
+        !pas_tls13_keys(&tls->tx,tls->server)||!pas_tls13_keys(&tls->rx,tls->client);
+}
+
+static int chttp_tls_finished(chttp_tls_t *tls,const unsigned char *secret,unsigned char *out){
+    unsigned char digest[32],key[32];
+    return !pas_sha256_raw(tls->transcript,tls->used,digest)||
+        !pas_tls13_expand_label(secret,"finished",NULL,0,key,32)||
+        !pas_hmac_sha256(key,32,digest,32,out);
+}
+
+static int chttp_tls_certificate(chttp_tls_t *tls,const chttp_tls_config_t *cfg){
+    unsigned char *p=tls->transcript+tls->used;
+    size_t n=cfg->certificate.len;
+    if(n+150>sizeof(tls->transcript)-tls->used){
+        return 1;
+    }
+    /* ALPN 优先 h2，只回复客户端实际声明的协议。 */
+    size_t protocol=tls->alpn==2?2:8;
+    size_t ext=tls->alpn?13+protocol:6;
+    p[0]=8;
+    chttp_put24(p+1,ext-4);
+    chttp_put16(p+4,ext-6);
+    if(tls->alpn){
+        chttp_put16(p+6,16);
+        chttp_put16(p+8,protocol+3);
+        chttp_put16(p+10,protocol+1);
+        p[12]=(unsigned char)protocol;
+        memcpy(p+13,tls->alpn==2?"h2":"http/1.1",protocol);
+    }
+    p+=ext;
+    p[0]=11;
+    chttp_put24(p+1,n+9);
+    p[4]=0;
+    chttp_put24(p+5,n+5);
+    chttp_put24(p+8,n);
+    memcpy(p+11,cfg->certificate.data,n);
+    chttp_put16(p+11+n,0);
+    tls->used+=ext+n+13;
+    p+=n+13;
+    unsigned char input[130];
+    memset(input,32,64);
+    memcpy(input+64,"TLS 1.3, server CertificateVerify",34);
+    size_t size;
+    if(!pas_sha256_raw(tls->transcript,tls->used,input+98)||
+        !pas_ecdsa_sha256_sign(cfg->private_key,input,sizeof(input),p+8,&size)){
+        return 1;
+    }
+    p[0]=15;
+    chttp_put24(p+1,size+4);
+    chttp_put16(p+4,0x0403);
+    chttp_put16(p+6,size);
+    tls->used+=8+size;
+    p+=8+size;
+    if(chttp_tls_finished(tls,tls->server,p+4)){
+        return 1;
+    }
+    p[0]=20;
+    chttp_put24(p+1,32);
+    tls->used+=36;
+    return chttp_tls_finished(tls,tls->client,tls->finished);
+}
+
+static int chttp_tls_handshake(int fd,chttp_tls_t *tls,const chttp_tls_config_t *cfg){
+    do{
+        if(chttp_tls_hello(fd,tls)){
+            return 1;
+        }
+        /* 密钥生成可能打开系统随机源，避免在库内部取消时遗留资源。 */
+        pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+        int error=chttp_tls_server_hello(tls);
+        pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+        if(error||chttp_send_raw(fd,(const char *)tls->record,5+chttp_u16(tls->record+3))){
+            return 1;
+        }
+    }while(!tls->share);
+    size_t start=tls->used;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+    int error=chttp_tls_schedule(tls,0)||chttp_tls_certificate(tls,cfg);
+    pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+    if(error||chttp_tls_send(fd,tls,22,tls->transcript+start,tls->used-start)){
+        return 1;
+    }
+    unsigned char verify[36];
+    size_t used=0;
+    while(used<sizeof(verify)){
+        size_t n;
+        if(chttp_tls_read(fd,tls,22,&n)||n>sizeof(verify)-used){
+            return 1;
+        }
+        memcpy(verify+used,tls->plain,n);
+        used+=n;
+    }
+    unsigned diff=0;
+    for(size_t i=0;i<32;i++){
+        diff|=tls->finished[i]^verify[i+4];
+    }
+    if(chttp_u32(verify)!=0x14000020UL||diff||chttp_tls_schedule(tls,1)){
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+static int chttp_send_all(chttp_connection_t *conn,const char *data,size_t len){
+#ifdef PASSWD_HAS_P256
+    if(conn->tls){
+        if(conn->tls->failed||chttp_tls_send(conn->fd,conn->tls,23,data,len)){
+            conn->tls->failed=1;
+            chttp_log_err("chttp_send_all: TLS transfer failed\n");
+            return 1;
+        }
+        return 0;
+    }
+#endif
+    return chttp_send_raw(conn->fd,data,len);
+}
+
+static ssize_t chttp_recv(chttp_connection_t *conn,char *buf,size_t capacity){
+#ifdef PASSWD_HAS_P256
+    if(conn->tls){
+        size_t size;
+        if(chttp_tls_read(conn->fd,conn->tls,23,&size)){
+            conn->tls->failed=1;
+            return 0;
+        }
+        if(size>capacity){
+            size=capacity;
+        }
+        memcpy(buf,conn->tls->plain,size);
+        return (ssize_t)size;
+    }
+#endif
+    return recv(conn->fd,buf,capacity,0);
+}
+
+static void chttp_h2_put32(unsigned char *p,unsigned long value){
+    p[0]=(unsigned char)(value>>24);
+    p[1]=(unsigned char)(value>>16);
+    p[2]=(unsigned char)(value>>8);
+    p[3]=(unsigned char)value;
+}
+
+static int chttp_h2_send(chttp_connection_t *conn,unsigned char type,unsigned char flags,
+    unsigned long stream,const void *data,size_t len){
+    unsigned char header[9]={0,(unsigned char)(len>>8),(unsigned char)len,type,flags};
+    chttp_h2_put32(header+5,stream);
+    if(chttp_send_all(conn,(const char *)header,9)||(len&&chttp_send_all(conn,data,len))){
+        conn->h2->failed=1;
+        return 1;
+    }
+    return 0;
+}
+
+static int chttp_h2_error(chttp_connection_t *conn,unsigned code){
+    unsigned char payload[8];
+    chttp_h2_put32(payload,conn->h2->stream);
+    chttp_h2_put32(payload+4,code);
+    chttp_h2_send(conn,7,0,0,payload,8);
+    conn->h2->failed=1;
+    chttp_log_err("chttp_h2_error: GOAWAY %u\n",code);
+    return 1;
+}
+
+/* TLS 记录、TCP 分段和帧的边界彼此独立。 */
+static int chttp_h2_read(chttp_connection_t *conn,unsigned char *out,size_t n){
+    chttp_h2_t *h=conn->h2;
+    while(n){
+        if(!h->available){
+            ssize_t got=chttp_recv(conn,(char *)h->input,sizeof(h->input));
+            if(got<0&&errno==EINTR){
+                continue;
+            }
+            if(got<=0){
+                h->failed=1;
+                return 1;
+            }
+            h->begin=0;
+            h->available=(size_t)got;
+        }
+        size_t take=n<h->available?n:h->available;
+        memcpy(out,h->input+h->begin,take);
+        h->begin+=take;
+        h->available-=take;
+        out+=take;
+        n-=take;
+    }
+    return 0;
+}
+
+static int chttp_h2_next(chttp_connection_t *conn,chttp_frame_t *frame){
+    unsigned char *p=conn->h2->frame;
+    if(chttp_h2_read(conn,p,9)){
+        return 1;
+    }
+    size_t n=chttp_u32(p)>>8;
+    if(n>16384){
+        return chttp_h2_error(conn,6);
+    }
+    if(chttp_h2_read(conn,p+9,n)){
+        return 1;
+    }
+    chttp_t msg;
+    if(chttp_parse_frame(&msg,p,n+9)){
+        return chttp_h2_error(conn,1);
+    }
+    *frame=msg.frame;
+    return 0;
+}
+
+static int chttp_h2_control(chttp_connection_t *conn,const chttp_frame_t *f){
+    chttp_h2_t *h=conn->h2;
+    const unsigned char *p=f->payload;
+    switch(f->type){
+    case 4:
+        if(f->flags&1){
+            return 0;
+        }
+        for(size_t i=0;i<f->length;i+=6){
+            if(p[i]||p[i+1]!=4){
+                continue;
+            }
+            long long value=chttp_u32(p+i+2);
+            h->credit+=value-h->initial;
+            h->initial=value;
+            if(h->credit>2147483647){
+                return chttp_h2_error(conn,3);
+            }
+        }
+        return chttp_h2_send(conn,4,1,0,NULL,0);
+    case 6:
+        return (f->flags&1)?0:chttp_h2_send(conn,6,1,0,p,8);
+    case 7:
+        h->failed=1;
+        return 1;
+    case 8:
+        if(f->stream_id>h->stream){
+            return chttp_h2_error(conn,1);
+        }
+        if(f->stream_id&&f->stream_id!=h->stream){
+            return 0;
+        }
+        long long *window=f->stream_id?&h->credit:&h->window;
+        *window+=chttp_u32(p)&0x7fffffffUL;
+        return *window>2147483647?chttp_h2_error(conn,3):0;
+    case 3:
+        if(f->stream_id>h->stream){
+            return chttp_h2_error(conn,1);
+        }
+        if(f->stream_id==h->stream){
+            h->reset=1;
+        }
+        return 0;
+    case 0:
+    case 1:
+    case 5:
+    case 9:
+        return chttp_h2_error(conn,1);
+    default:
+        return 0;
+    }
+}
+
+/* 只使用静态名称索引，不向客户端动态表添加响应字段。 */
+static size_t chttp_h2_field(unsigned char *p,unsigned index,const char *value){
+    size_t len=strlen(value),i=0;
+    p[i++]=(unsigned char)(index<15?index:15);
+    if(index>=15){
+        p[i++]=(unsigned char)(index-15);
+    }
+    p[i++]=(unsigned char)len;
+    memcpy(p+i,value,len);
+    return i+len;
+}
+
+static int chttp_h2_headers(chttp_connection_t *conn,int code,size_t len,const char *type){
+    chttp_h2_t *h=conn->h2;
+    unsigned char block[128];
+    char value[32];
+    snprintf(value,sizeof(value),"%d",code);
+    size_t n=chttp_h2_field(block,8,value);
+    snprintf(value,sizeof(value),"%zu",len);
+    n+=chttp_h2_field(block+n,28,value);
+    n+=chttp_h2_field(block+n,31,type);
+    if(code==405){
+        n+=chttp_h2_field(block+n,22,"GET, HEAD");
+    }
+    h->remaining=h->head?0:len;
+    return chttp_h2_send(conn,1,h->remaining?4:5,h->stream,block,n);
+}
+
+static int chttp_send_body(chttp_connection_t *conn,const char *data,size_t len){
+    chttp_h2_t *h=conn->h2;
+    if(!h){
+        return chttp_send_all(conn,data,len);
+    }
+    while(len){
+        while(h->window<=0||h->credit<=0){
+            chttp_frame_t frame;
+            if(chttp_h2_next(conn,&frame)||chttp_h2_control(conn,&frame)||h->reset){
+                return 1;
+            }
+        }
+        size_t n=len>16384?16384:len;
+        if(n>(size_t)h->window){
+            n=(size_t)h->window;
+        }
+        if(n>(size_t)h->credit){
+            n=(size_t)h->credit;
+        }
+        if(chttp_h2_send(conn,0,n==h->remaining,h->stream,data,n)){
+            return 1;
+        }
+        h->remaining-=n;
+        h->window-=(long long)n;
+        h->credit-=(long long)n;
+        data+=n;
+        len-=n;
+    }
+    return 0;
+}
+
+static int chttp_send_headers(chttp_connection_t *conn,int code,size_t len,const char *type){
+    if(conn->h2){
+        return chttp_h2_headers(conn,code,len,type);
+    }
     const char *reason;
     switch(code){
     case 200:
@@ -502,7 +1304,7 @@ static int chttp_send_headers(int fd,int code,size_t len,const char *type){
         chttp_log_err("chttp_send_headers: formatting failed\n");
         return 1;
     }
-    return chttp_send_all(fd,buf,(size_t)n);
+    return chttp_send_all(conn,buf,(size_t)n);
 }
 
 static int chttp_hex(unsigned char c){
@@ -624,15 +1426,14 @@ static int chttp_serve_file(chttp_connection_t *conn,int root,chttp_str_t raw,in
     if(error){
         return error;
     }
-    int fd=conn->fd;
-    if(!chttp_send_headers(fd,200,left,type)&&!head){
+    if(!chttp_send_headers(conn,200,left,type)&&!head){
         char buf[8192];
         while(left){
             ssize_t n=read(conn->file,buf,left<sizeof(buf)?left:sizeof(buf));
             if(n<0&&errno==EINTR){
                 continue;
             }
-            if(n<=0||chttp_send_all(fd,buf,(size_t)n)){
+            if(n<=0||chttp_send_body(conn,buf,(size_t)n)){
                 chttp_log_err("chttp_serve_file: incomplete transfer\n");
                 break;
             }
@@ -697,9 +1498,6 @@ static int chttp_check_host(const chttp_server_t *server,chttp_str_t host){
 }
 
 static int chttp_check_request(const chttp_server_t *server,const chttp_t *req){
-    if(req->version_major!=1||req->version_minor!=1){
-        return 505;
-    }
     chttp_str_t host={0};
     int length=0;
     for(size_t i=0;i<req->header_count;i++){
@@ -723,11 +1521,13 @@ static int chttp_check_request(const chttp_server_t *server,const chttp_t *req){
 
 /* 绝对 URL 只保留路径和查询串，不向远端发起连接。 */
 static int chttp_dispatch(const chttp_listener_t *ctx,chttp_connection_t *conn,const chttp_t *req){
-    int fd=conn->fd;
     const chttp_server_t *server=ctx->server;
     int head=req->method.len==4&&!memcmp(req->method.data,"HEAD",4);
     if(!head&&(req->method.len!=3||memcmp(req->method.data,"GET",3))){
         return 405;
+    }
+    if(!conn->h2&&(req->version_major!=1||req->version_minor!=1)){
+        return 505;
     }
     int error=chttp_check_request(server,req);
     if(error){
@@ -776,28 +1576,434 @@ static int chttp_dispatch(const chttp_listener_t *ctx,chttp_connection_t *conn,c
         if(rule->handler(&body,target)||(!body.data&&body.len)){
             return 500;
         }
-        if(!chttp_send_headers(fd,200,body.len,"text/plain")&&!head){
-            chttp_send_all(fd,body.data,body.len);
+        if(!chttp_send_headers(conn,200,body.len,"text/plain")&&!head){
+            chttp_send_body(conn,body.data,body.len);
         }
         return 0;
     }
     return chttp_serve_file(conn,ctx->root,path,head);
 }
 
+/* RFC 7541 附录 B。按码长及码值排序，从每层首码推导符号区间。 */
+static int chttp_huffman(chttp_h2_t *h,const unsigned char *p,size_t n){
+    static const unsigned char counts[]={0,0,0,0,0,10,26,32,6,0,5,3,2,6,2,3,0,0,0,3,8,13,26,29,12,4,15,19,29,0,4};
+    static const unsigned short symbols[]={
+        48,49,50,97,99,101,105,111,115,116,32,37,45,46,47,51,
+        52,53,54,55,56,57,61,65,95,98,100,102,103,104,108,109,
+        110,112,114,117,58,66,67,68,69,70,71,72,73,74,75,76,
+        77,78,79,80,81,82,83,84,85,86,87,89,106,107,113,118,
+        119,120,121,122,38,42,44,59,88,90,33,34,40,41,63,39,
+        43,124,35,62,0,36,64,91,93,126,94,125,60,96,123,92,
+        195,208,128,130,131,162,184,194,224,226,153,161,167,172,176,177,
+        179,209,216,217,227,229,230,129,132,133,134,136,146,154,156,160,
+        163,164,169,170,173,178,181,185,186,187,189,190,196,198,228,232,
+        233,1,135,137,138,139,140,141,143,147,149,150,151,152,155,157,
+        158,165,166,168,174,175,180,182,183,188,191,197,231,239,9,142,
+        144,145,148,159,171,206,215,225,236,237,199,207,234,235,192,193,
+        200,201,202,205,210,213,218,219,238,240,242,243,255,203,204,211,
+        212,214,221,222,223,241,244,245,246,247,248,250,251,252,253,254,
+        2,3,4,5,6,7,8,11,12,14,15,16,17,18,19,20,
+        21,23,24,25,26,27,28,29,30,31,127,220,249,10,13,22,
+        256
+    };
+    unsigned long code=0,first=0;
+    unsigned bits=0,index=0;
+    for(size_t i=0;i<n*8;i++){
+        code=code*2+((p[i/8]>>(7-i%8))&1);
+        first=(first+counts[bits])*2;
+        index+=counts[bits++];
+        if(code-first<counts[bits]){
+            unsigned c=symbols[index+code-first];
+            if(c==256||h->used==sizeof(h->text)){
+                return 1;
+            }
+            h->text[h->used++]=(char)c;
+            code=first=bits=index=0;
+        }else if(bits==30){
+            return 1;
+        }
+    }
+    return bits>7||code!=(1UL<<bits)-1;
+}
+
+/* 仅需表示本地头块上限以内的长度、索引及动态表容量。 */
+static int chttp_hp_number(chttp_h2_t *h,unsigned mask,size_t *out){
+    if(h->pos==h->end){
+        return 1;
+    }
+    *out=h->block[h->pos++]&mask;
+    if(*out<mask){
+        return 0;
+    }
+    for(unsigned shift=0;shift<=14&&h->pos<h->end;shift+=7){
+        unsigned b=h->block[h->pos++];
+        unsigned long value=*out+((unsigned long)(b&127)<<shift);
+        if(value>CHTTP_HEADER_LIMIT){
+            return 1;
+        }
+        *out=(size_t)value;
+        if(!(b&128)){
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int chttp_hp_string(chttp_h2_t *h,chttp_str_t *str){
+    if(h->pos==h->end){
+        return 1;
+    }
+    int encoded=h->block[h->pos]&128;
+    size_t n,start=h->used;
+    if(chttp_hp_number(h,127,&n)||n>h->end-h->pos){
+        return 1;
+    }
+    if(encoded){
+        if(chttp_huffman(h,h->block+h->pos,n)){
+            return 1;
+        }
+    }else{
+        if(n>sizeof(h->text)-start){
+            return 1;
+        }
+        memcpy(h->text+start,h->block+h->pos,n);
+        h->used+=n;
+    }
+    h->pos+=n;
+    *str=(chttp_str_t){h->text+start,h->used-start};
+    return 0;
+}
+
+/* 动态表最新项排在前面，每项按协议计入 32 字节开销。 */
+static void chttp_hp_trim(chttp_h2_t *h,size_t limit){
+    size_t i=0;
+    while(i<h->table_len){
+        size_t next=i+32+h->table[i]+256u*h->table[i+1]+h->table[i+2]+256u*h->table[i+3];
+        if(next>limit){
+            break;
+        }
+        i=next;
+    }
+    h->table_len=i;
+}
+
+static void chttp_hp_insert(chttp_h2_t *h,chttp_header_t field){
+    size_t a=field.name.len,b=field.value.len,n=a+b+32;
+    if(n>h->limit){
+        h->table_len=0;
+        return;
+    }
+    chttp_hp_trim(h,h->limit-n);
+    unsigned char *p=h->table;
+    memmove(p+n,p,h->table_len);
+    p[0]=(unsigned char)a;
+    p[1]=(unsigned char)(a>>8);
+    p[2]=(unsigned char)b;
+    p[3]=(unsigned char)(b>>8);
+    memcpy(p+4,field.name.data,a);
+    memcpy(p+4+a,field.value.data,b);
+    h->table_len+=n;
+}
+
+static int chttp_hp_lookup(chttp_h2_t *h,size_t id,chttp_header_t *field,int full){
+    static const char *const names[]={
+        "",":authority",":method",":method",":path",":path",":scheme",":scheme",
+        ":status",":status",":status",":status",":status",":status",":status",
+        "accept-charset","accept-encoding","accept-language","accept-ranges","accept",
+        "access-control-allow-origin","age","allow","authorization","cache-control",
+        "content-disposition","content-encoding","content-language","content-length",
+        "content-location","content-range","content-type","cookie","date","etag",
+        "expect","expires","from","host","if-match","if-modified-since","if-none-match",
+        "if-range","if-unmodified-since","last-modified","link","location","max-forwards",
+        "proxy-authenticate","proxy-authorization","range","referer","refresh","retry-after",
+        "server","set-cookie","strict-transport-security","transfer-encoding","user-agent",
+        "vary","via","www-authenticate"
+    };
+    static const char *const values[]={
+        "","","GET","POST","/","/index.html","http","https","200","204","206",
+        "304","400","404","500","","gzip, deflate"
+    };
+    if(!id){
+        return 1;
+    }
+    if(id<62){
+        const char *value=id<17?values[id]:"";
+        field->name=(chttp_str_t){names[id],strlen(names[id])};
+        field->value=(chttp_str_t){value,strlen(value)};
+        return 0;
+    }
+    /* 后续插入可驱逐当前项，先将引用的字节复制到本次请求的存储区。 */
+    for(size_t i=0;i<h->table_len;id--){
+        const unsigned char *p=h->table+i;
+        size_t a=p[0]+256u*p[1],b=p[2]+256u*p[3];
+        if(id==62){
+            size_t n=a+(full?b:0);
+            if(n>sizeof(h->text)-h->used){
+                return 1;
+            }
+            char *dest=h->text+h->used;
+            memcpy(dest,p+4,n);
+            h->used+=n;
+            field->name=(chttp_str_t){dest,a};
+            field->value=(chttp_str_t){dest+a,full?b:0};
+            return 0;
+        }
+        i+=a+b+32;
+    }
+    return 1;
+}
+
+static int chttp_hp_next(chttp_h2_t *h,chttp_header_t *field){
+    unsigned b=h->block[h->pos];
+    size_t id;
+    if(b&128){
+        return chttp_hp_number(h,127,&id)||chttp_hp_lookup(h,id,field,1);
+    }
+    if(chttp_hp_number(h,b&64?63:15,&id)){
+        return 1;
+    }
+    if(id?chttp_hp_lookup(h,id,field,0):chttp_hp_string(h,&field->name)){
+        return 1;
+    }
+    if(chttp_hp_string(h,&field->value)){
+        return 1;
+    }
+    if(b&64){
+        chttp_hp_insert(h,*field);
+    }
+    return 0;
+}
+
+static int chttp_hp_decode(chttp_h2_t *h){
+    h->used=h->pos=h->count=0;
+    size_t budget=CHTTP_HEADER_LIMIT;
+    while(h->pos<h->end){
+        if((h->block[h->pos]&224)==32){
+            if(h->count||chttp_hp_number(h,31,&h->limit)||h->limit>sizeof(h->table)){
+                return 1;
+            }
+            chttp_hp_trim(h,h->limit);
+            continue;
+        }
+        if(h->count==sizeof(h->fields)/sizeof(h->fields[0])){
+            return 1;
+        }
+        chttp_header_t *f=&h->fields[h->count++];
+        if(chttp_hp_next(h,f)||f->name.len+f->value.len+32>budget){
+            return 1;
+        }
+        budget-=f->name.len+f->value.len+32;
+    }
+    return 0;
+}
+static int chttp_h2_invalid_field(chttp_header_t f){
+    chttp_str_t name=f.name,value=f.value;
+    if(!name.len||!chttp_valid_part(value,CHTTP_TEXT)){
+        return 1;
+    }
+    if(value.len&&(value.data[0]==' '||value.data[0]=='\t'||
+        value.data[value.len-1]==' '||value.data[value.len-1]=='\t')){
+        return 1;
+    }
+    for(size_t i=0;i<name.len;i++){
+        if(name.data[i]>='A'&&name.data[i]<='Z'){
+            return 1;
+        }
+    }
+    if(name.data[0]==':'){
+        return 0;
+    }
+    return !chttp_valid_part(name,CHTTP_TOKEN)||chttp_equal_ci(name,"connection")||
+        chttp_equal_ci(name,"proxy-connection")||chttp_equal_ci(name,"keep-alive")||
+        chttp_equal_ci(name,"transfer-encoding")||chttp_equal_ci(name,"upgrade")||
+        (chttp_equal_ci(name,"te")&&!chttp_equal_ci(value,"trailers"));
+}
+
+/* 将伪首部转换为现有分派器使用的字段，避免 Host 和 :authority 分歧。 */
+static int chttp_h2_request(chttp_h2_t *h,chttp_t *req){
+    chttp_str_t authority={0},scheme={0},host={0};
+    int regular=0;
+    req->headers=h->fields;
+    for(size_t i=0;i<h->count;i++){
+        chttp_header_t f=h->fields[i];
+        if(chttp_h2_invalid_field(f)){
+            return 1;
+        }
+        if(f.name.data[0]!=':'){
+            regular=1;
+            if(!chttp_equal_ci(f.name,"host")){
+                req->headers[req->header_count++]=f;
+            }else if(host.data){
+                return 1;
+            }else{
+                host=f.value;
+            }
+            continue;
+        }
+        if(regular||!f.value.len){
+            return 1;
+        }
+        if(chttp_equal_ci(f.name,":method")&&!req->method.data){
+            req->method=f.value;
+        }else if(chttp_equal_ci(f.name,":path")&&!req->request_target.data){
+            req->request_target=f.value;
+        }else if(chttp_equal_ci(f.name,":authority")&&!authority.data){
+            authority=f.value;
+        }else if(chttp_equal_ci(f.name,":scheme")&&!scheme.data){
+            scheme=f.value;
+        }else{
+            return 1;
+        }
+    }
+    if(!chttp_valid_part(req->method,CHTTP_TOKEN)||!chttp_valid_part(req->request_target,CHTTP_TARGET)||
+        req->request_target.data[0]!='/'||!chttp_equal_ci(scheme,h->encrypted?"https":"http")){
+        return 1;
+    }
+    if(host.data&&authority.data&&(host.len!=authority.len||strncasecmp(host.data,authority.data,host.len))){
+        return 1;
+    }
+    req->headers[req->header_count++]=(chttp_header_t){{"host",4},authority.data?authority:host};
+    h->head=req->method.len==4&&!memcmp(req->method.data,"HEAD",4);
+    return 0;
+}
+
+static int chttp_h2_stream(const chttp_listener_t *ctx,chttp_connection_t *conn,chttp_frame_t f){
+    chttp_h2_t *h=conn->h2;
+    if(!(f.stream_id&1)||f.stream_id<=h->stream){
+        return chttp_h2_error(conn,1);
+    }
+    h->stream=f.stream_id;
+    h->credit=h->initial;
+    h->reset=h->head=0;
+    h->end=h->remaining=0;
+    int ended=f.flags&1;
+    for(;;){
+        if(f.header_block.len>sizeof(h->block)-h->end){
+            return chttp_h2_error(conn,11);
+        }
+        memcpy(h->block+h->end,f.header_block.data,f.header_block.len);
+        h->end+=f.header_block.len;
+        if(f.flags&4){
+            break;
+        }
+        if(chttp_h2_next(conn,&f)){
+            return 1;
+        }
+        if(f.type!=9||f.stream_id!=h->stream){
+            return chttp_h2_error(conn,1);
+        }
+    }
+    if(chttp_hp_decode(h)){
+        return chttp_h2_error(conn,9);
+    }
+    chttp_t req={.response=-1,.version_major=2,.http={"HTTP",4}};
+    if(chttp_h2_request(h,&req)){
+        return chttp_h2_send(conn,3,0,h->stream,"\0\0\0\1",4);
+    }
+    /* 部分客户端以单独的空 DATA 结束无正文请求。 */
+    while(!ended){
+        if(chttp_h2_next(conn,&f)){
+            return 1;
+        }
+        if(f.type==0&&f.stream_id==h->stream){
+            if(f.length){
+                return chttp_h2_send(conn,3,0,h->stream,"\0\0\0\1",4);
+            }
+            ended=f.flags&1;
+        }else if(chttp_h2_control(conn,&f)){
+            return 1;
+        }else if(h->reset){
+            return 0;
+        }
+    }
+    int code=chttp_dispatch(ctx,conn,&req);
+    if(code){
+        chttp_send_headers(conn,code,0,"text/plain");
+    }
+    if(conn->file>=0){
+        pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,NULL);
+        close(conn->file);
+        conn->file=-1;
+        pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL);
+    }
+    if(h->failed){
+        return 1;
+    }
+    if(h->remaining&&!h->reset){
+        return chttp_h2_send(conn,3,0,h->stream,"\0\0\0\2",4);
+    }
+    return 0;
+}
+
+static void chttp_h2_serve(const chttp_listener_t *ctx,chttp_connection_t *conn,const char *data,size_t n){
+    /* MAX_CONCURRENT_STREAMS=1，MAX_HEADER_LIST_SIZE=16384。 */
+    static const unsigned char settings[]={0,3,0,0,0,1,0,6,0,0,64,0};
+    chttp_h2_t *h=calloc(1,sizeof(*h));
+    if(!h){
+        chttp_log_err("chttp_h2_serve: allocation failed\n");
+        return;
+    }
+    conn->h2=h;
+    h->limit=sizeof(h->table);
+    h->window=h->credit=h->initial=65535;
+    h->encrypted=ctx->server->tls!=NULL;
+    memcpy(h->input,data,n);
+    h->available=n;
+    chttp_frame_t f;
+    if(chttp_h2_send(conn,4,0,0,settings,sizeof(settings))||chttp_h2_next(conn,&f)){
+        return;
+    }
+    if(f.type!=4||(f.flags&1)){
+        chttp_h2_error(conn,1);
+        return;
+    }
+    do{
+        if(f.type==1){
+            if(chttp_h2_stream(ctx,conn,f)){
+                return;
+            }
+        }else if(chttp_h2_control(conn,&f)){
+            return;
+        }
+    }while(!chttp_h2_next(conn,&f));
+}
+
 static int chttp_receive(const chttp_listener_t *ctx,chttp_connection_t *conn){
-    int fd=conn->fd;
+    static const char preface[]="PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+    int detect=!ctx->server->tls;
+#ifdef PASSWD_HAS_P256
+    if(conn->tls&&conn->tls->alpn==2){
+        detect=1;
+    }
+#endif
     char buf[CHTTP_HEADER_LIMIT];
     size_t used=0;
     while(used<sizeof(buf)){
-        ssize_t n=recv(fd,buf+used,sizeof(buf)-used,0);
+        ssize_t n=chttp_recv(conn,buf+used,sizeof(buf)-used);
         if(n<0&&errno==EINTR){
             continue;
         }
         if(n<=0){
-            return used?400:0;
+            return used&&!(detect&&ctx->server->tls)?400:0;
         }
         size_t i=used>3?used-3:0;
         used+=(size_t)n;
+        if(detect){
+            size_t prefix=sizeof(preface)-1;
+            int matches=!memcmp(buf,preface,used<prefix?used:prefix);
+            if(matches&&used<prefix){
+                continue;
+            }
+            if(matches){
+                chttp_h2_serve(ctx,conn,buf+prefix,used-prefix);
+                return 0;
+            }
+            if(ctx->server->tls){
+                return 0;
+            }
+            detect=0;
+            i=0;
+        }
         for(;i+4<=used;i++){
             if(memcmp(buf+i,"\r\n\r\n",4)){
                 continue;
@@ -819,6 +2025,14 @@ static void chttp_release_request(void *arg){
     chttp_connection_t *conn=arg;
     int old;
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE,&old);
+#ifdef PASSWD_HAS_P256
+    if(conn->tls){
+        chttp_tls_wipe(conn->tls);
+        conn->tls=NULL;
+    }
+#endif
+    free(conn->h2);
+    conn->h2=NULL;
     free(conn->headers);
     conn->headers=NULL;
     if(conn->file>=0){
@@ -858,6 +2072,28 @@ static int chttp_accept(const chttp_listener_t *ctx,chttp_connection_t *conn){
     }
 }
 
+static void chttp_handle(const chttp_listener_t *ctx,chttp_connection_t *conn){
+#ifdef PASSWD_HAS_P256
+    if(ctx->server->tls){
+        conn->tls=calloc(1,sizeof(*conn->tls));
+        if(!conn->tls||chttp_tls_handshake(conn->fd,conn->tls,ctx->server->tls)){
+            chttp_log_err("chttp_handle: TLS handshake failed\n");
+            return;
+        }
+    }
+#endif
+    int code=chttp_receive(ctx,conn);
+    if(code){
+        chttp_send_headers(conn,code,0,"text/plain");
+    }
+#ifdef PASSWD_HAS_P256
+    if(conn->tls&&!conn->tls->failed){
+        const unsigned char alert[]={1,0};
+        chttp_tls_send(conn->fd,conn->tls,21,alert,sizeof(alert));
+    }
+#endif
+}
+
 static void *chttp_worker(void *arg){
     const chttp_listener_t *ctx=arg;
     /* 仅在工作线程阻塞 SIGPIPE，不改变调用进程的信号处理方式。 */
@@ -868,7 +2104,7 @@ static void *chttp_worker(void *arg){
         chttp_log_err("chttp_worker: cannot block SIGPIPE\n");
         return NULL;
     }
-    chttp_connection_t conn={-1,-1,NULL};
+    chttp_connection_t conn={.fd=-1,.file=-1};
     pthread_cleanup_push(chttp_release_request,&conn);
     while(!chttp_accept(ctx,&conn)){
         int fd=conn.fd;
@@ -879,10 +2115,7 @@ static void *chttp_worker(void *arg){
             setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout))){
             chttp_log_err("chttp_worker: cannot configure socket\n");
         }else{
-            int code=chttp_receive(ctx,&conn);
-            if(code){
-                chttp_send_headers(fd,code,0,"text/plain");
-            }
+            chttp_handle(ctx,&conn);
         }
         /* 请求过长时接收队列可能仍有数据，先结束发送，避免丢失错误响应。 */
         shutdown(fd,SHUT_WR);
@@ -975,6 +2208,17 @@ static int chttp_start(const chttp_server_t *server,const char *address,unsigned
             chttp_log_err("chttp_start: invalid rule\n");
             return 1;
         }
+    }
+    if(server->tls){
+#ifdef PASSWD_HAS_P256
+        if(chttp_tls_identity(server->tls)){
+            chttp_log_err("chttp_start: invalid TLS configuration\n");
+            return 1;
+        }
+#else
+        chttp_log_err("chttp_start: TLS requires number.h and passwd.h\n");
+        return 1;
+#endif
     }
     chttp_listener_t *ctx=calloc(1,sizeof(*ctx));
     if(!ctx){

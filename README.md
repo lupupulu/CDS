@@ -44,7 +44,7 @@
 
 8. passwd.h：编码转换、摘要、CRC、AES-GCM 和随机数
 
-9. chttp.h：HTTP 请求和响应解析、生成与简易 HTTP/1.1 服务器（定义 `CHTTP_IMPLEMENTATION` 启用实现）
+9. chttp.h：HTTP 消息解析与生成、HTTP/2 帧解析与简易 HTTP/1.1 和 HTTP/2 服务器（定义 `CHTTP_IMPLEMENTATION` 启用实现）
    - `chttp_parse_message(&out,data,len)` 取代 `chttp_parse_request` 和 `chttp_parse_response`。调用前设 `out.response`，正数强制响应，负数强制请求，0 按开头是否为 `HTTP/` 自动判断。成功回填 1（响应）或 -1（请求），失败保留原值。复用时要重新自动判断，先设 `out.response=0`。
    - 请求行以 `HTTP/数字.数字` 结尾（各一位），响应行如 `HTTP/1.1 200 OK`，仅支持 HTTP/1.x 响应，`status_code` 范围为 100–599，`reason_phrase` 可为空，状态码后的空格仍须保留。各行用 CRLF 结束，头部以空行结束。解析时去掉字段值两端的空格和制表符。
    - 自动分配时用 `chttp_t out={0};` 初始化。传入的 `header_count_real` 为 0 时按需分配，成功后回填容量。再次直接调用会复用这块固定容量的数组。用完调用 `free(out.headers)`，如需重新自动分配，释放后将 `out` 清零。
@@ -56,7 +56,14 @@
    - 只测长时用 `chttp_str_t buf={0};` 调用同一接口，成功后所需容量为 `buf.len+1`。
    - `chttp_str_t text=chttp_create_message(&msg);` 用 malloc 生成完整消息，失败返回 `{NULL,0}`。成功时 `text.len` 是可直接发送的字节数，包含正文中的 NUL，不含末尾 NUL。用完调用 `free((void *)text.data);`，解析得到的借用切片无需释放。
 
-## chttp 简易 HTTP/1.1 服务器
+### HTTP/2 二进制帧
+
+`chttp_parse_frame(&out,data,len)` 接收恰好一帧（9 字节帧头及声明长度的载荷）。成功返回 0 并覆盖 `chttp_t`，版本为 2.0。失败返回 1，保留原值。所有切片借用输入，不分配内存。建议使用独立的输出对象，复用前自行释放旧消息分配的 headers。
+
+- `out.frame` 提供 length、type、flags、stream_id、payload 和 PUSH_PROMISE 的 promised_stream_id。payload 保留原始载荷。解析器检查已知帧的固定长度、流编号、填充和部分设置值，未知帧保留原始类型和数据。
+- DATA 的有效数据写入 `out.body` 和 `out.body_len`。HEADERS、PUSH_PROMISE、CONTINUATION 的头块片段写入 `out.frame.header_block`，去掉相应的前缀和填充。帧层不推断请求或响应方向，不解码 HPACK、不拼接多帧、不跟踪流状态或协商的最大帧长。协议格式见 [RFC 9113 §4](https://www.rfc-editor.org/rfc/rfc9113.html#section-4)。
+
+## chttp 简易 HTTP/1.1 和 HTTP/2 服务器
 
 单头文件模式下，编译实现所在的源文件时启用 POSIX.1-2008 和 pthread。将下面的示例保存为 `server.c`，用 `cc -std=c99 -D_POSIX_C_SOURCE=200809L -pthread server.c -o server` 编译。链接已构建的 libcds 时省略 `CHTTP_IMPLEMENTATION`。仅使用消息解析和生成时无需启用 POSIX。
 
@@ -93,13 +100,59 @@ int main(void){
 先创建 `public` 目录再运行 `./server`。访问 `http://127.0.0.1:8080/hello` 会得到回调正文，访问 `/` 则读取 `public/index.html`。按回车停止服务。
 
 - `chttp_server_start` 完成地址解析、绑定监听和四个 pthread 工作线程的创建后返回 0，失败返回 1 并回收已分配的资源。主线程可继续工作。监听地址传 NULL 会绑定通配地址。配置及其引用的数据在停止前须保持有效且只读。
-- `chttp_server_run` 适用于需要阻塞等待的调用方。启动失败返回 1，由其他线程停止后返回 0。两种启动方式都使用 POSIX poll 等待监听事件，工作线程以阻塞方式收发客户端数据，单次收发超时 10 秒。每个连接处理一条请求后关闭。
+- `chttp_server_run` 适用于需要阻塞等待的调用方。启动失败返回 1，由其他线程停止后返回 0。两种启动方式都使用 POSIX poll 等待监听事件，工作线程以阻塞方式收发客户端数据，单次收发超时 10 秒。HTTP/1.1 响应后关闭连接，HTTP/2 可在同一连接上顺序处理多个请求。
 - `chttp_server_stop(&server)` 使用启动时的同一个配置对象地址。它通过 pthread_cancel 请求取消所有工作线程，等待 pthread_join 完成，释放连接、请求头、文件和监听资源后返回 0。正在传输的响应可能被截断。未启动、已在停止或从本服务的回调中调用时返回 1。不要在信号处理函数中调用。
 - 工作线程采用延迟取消。回调应保持该模式，用 pthread_cleanup_push 和 pthread_cleanup_pop 管理跨取消点持有的资源和锁。长时间计算时可定期调用 pthread_testcancel，否则停止操作可能一直等到回调返回。
-- 仅接受 HTTP/1.1 GET 和 HEAD，其他方法返回 405，其他可解析版本返回 505。请求行和头部共限 16 KiB，不支持请求正文、分块传输、长连接或 TLS。HEAD 也调用处理函数以取得 GET 对应的 Content-Length，但不发送正文。
-- 必须提供唯一的 Host。白名单按主机名忽略大小写匹配，未指定端口的项允许任意端口，IPv6 字面量用方括号。host_cnt 为 0 时不限主机。绝对 URL 的主机也要通过白名单，只取路径和查询串，不转发请求。例如 `http://localhost/hello?a=1` 传给回调的是 `/hello?a=1`，空路径补 `/`。
+- 仅处理 GET 和 HEAD，其他普通方法返回 405。HTTP/1.1 请求行和头部共限 16 KiB，其他文本协议版本返回 505。不支持请求正文或分块传输。HEAD 也调用处理函数以取得 GET 对应的 Content-Length，但不发送正文。
+- HTTP/1.1 必须提供唯一的 Host。HTTP/2 优先使用 `:authority`，如同时提供 Host 则要求两者一致。白名单按主机名忽略大小写匹配，未指定端口的项允许任意端口，IPv6 字面量用方括号。host_cnt 为 0 时不限主机。绝对 URL 的主机也要通过白名单，只取路径和查询串，不转发请求。例如 `http://localhost/hello?a=1` 传给回调的是 `/hello?a=1`，空路径补 `/`。
 - 按数组顺序对原始路径或带查询串的目标做区分大小写的精确匹配，首个命中的规则生效。回调可并发执行，返回 0 时服务器以 200 和 text/plain 发送 `out` 的正文，非零返回 500。服务器不释放正文，数据须在发送完成前有效，可借用本次目标或静态数据，不能返回栈上数组。目标按长度读取，仅在本次处理期间有效。
 - 未匹配时去掉查询串，解码百分号转义后从 root 逐级查找普通文件。以 `/` 结尾时查找 index.html。拒绝点路径段、编码斜杠和根目录内的符号链接。root 为 NULL 时未匹配请求返回 404。
+
+### 使用 HTTP/2
+
+启动和停止接口不变，回调、Host 白名单、静态文件和 HEAD 的行为与 HTTP/1.1 共用。HTTP/2 处理遵循 [RFC 9113 的连接前言与帧格式](https://www.rfc-editor.org/rfc/rfc9113.html#section-3.4)，头部解码使用 [HPACK](https://www.rfc-editor.org/rfc/rfc7541.html)。
+
+- 明文端口自动识别 HTTP/2 连接前言（prior knowledge），不处理 HTTP/1.1 Upgrade。HTTPS 通过 ALPN 优先选择 `h2`，只提供 `http/1.1` 或未发送 ALPN 时使用 HTTP/1.1。
+- 支持 HEADERS 与 CONTINUATION 拼接、HPACK 静态表、4 KiB 动态表及 Huffman 解码。每帧载荷和每个压缩头块各限 16 KiB，解码后最多 256 个字段，含每字段 32 字节开销共限 16 KiB。单独调用 `chttp_parse_frame` 仍只解析一帧，不保留连接状态。
+- 每条连接声明 `SETTINGS_MAX_CONCURRENT_STREAMS=1`，允许复用连接，暂不并行处理同一连接上的多个流。支持 SETTINGS、PING、WINDOW_UPDATE、RST_STREAM、GOAWAY 和响应 DATA 流量控制。不支持服务器推送、请求正文或尾部字段。空闲的 HTTP/2 连接会占用一个工作线程，直至连接关闭或收发超时。
+
+在前面的示例运行期间，用支持 HTTP/2 的 curl 测试明文连接。输出首行应为 `HTTP/2 200`。
+
+```sh
+curl --http2-prior-knowledge -i http://127.0.0.1:8080/hello
+```
+
+### 启用 HTTPS
+
+单头文件模式下，用下面的顺序替换上例的实现宏和头文件。编译参数相同，不链接外部 TLS 库。链接项目的 libcds 时只需包含 `chttp.h`，库内已按此顺序编译。
+
+```c
+#define NUMBER_IMPLEMENTATION
+#include "number.h"
+#define PASSWD_IMPLEMENTATION
+#include "passwd.h"
+#define CHTTP_IMPLEMENTATION
+#include "chttp.h"
+```
+
+在调用 `chttp_server_start` 或 `chttp_server_run` 前设置 `server.tls`。下例的 `der` 和 `der_len` 是单张 DER 证书及其字节长度，`key` 是已经读取的 32 字节大端私钥标量。传入的私钥不能是整个 PEM、SEC1 或 PKCS#8 文件。
+
+```c
+chttp_tls_config_t tls={.certificate={(const char *)der,der_len}};
+for(size_t i=0;i<sizeof(tls.private_key);i++){
+    tls.private_key[i]=key[i];
+}
+server.tls=&tls;
+if(chttp_server_start(&server,"127.0.0.1",8443)){
+    return 1;
+}
+getchar();
+return chttp_server_stop(&server);
+```
+
+- 配置、私钥和证书内存在停止前须保持有效且只读。调用者负责保护并在使用后清理私钥。启动时检查证书中的未压缩 P-256 公钥是否与私钥匹配。证书最大 16 KiB，信任链、有效期和主机名由客户端验证。未编译 P-256 支持时，配置 TLS 会导致启动失败。只有 `server.tls=NULL` 使用明文。
+- 实验性 TLS 1.3 服务端支持 TLS_AES_128_GCM_SHA256、P-256 ECDHE、ECDSA P-256/SHA-256、HelloRetryRequest、HTTP/1.1 和 HTTP/2。客户端提供 ALPN 时必须包含 `h2` 或 `http/1.1`。每个 ClientHello 限 16 KiB。仅发送一张证书，不支持中间证书链、客户端证书、会话恢复、0-RTT 或密钥更新。握手或认证异常时关闭连接。
+- 此实现和底层私钥运算未经独立安全审计，主要用于本地开发和互操作测试，不建议用于生产密钥或公网服务。
 
 ## qjson 原地解析
 
@@ -159,10 +212,11 @@ int main(void){
 
 **使用 P-256、ECDH、ECDSA 或 RSA 时，必须在首次包含 `passwd.h` 前包含 `number.h`。** 声明和实现均按这个顺序启用。未包含 `number.h` 时，这些接口不可用，其他算法仍可独立使用。直接编译源码时，在一个 `.c` 中定义 `NUMBER_IMPLEMENTATION` 并包含 `number.h`，允许和 `PASSWD_IMPLEMENTATION` 分处不同文件。联用 `darray.h` 时顺序为 `darray.h` → `number.h` → `passwd.h`。
 
-`passwd.h` 提供 SHA-256 套件的基础运算。调用者负责握手、转录消息、记录序号和 nonce 构造、证书链与身份验证。除 GCM 的分配接口外，下列函数由调用者提供独立输出缓冲区，成功返回 1，失败返回 0。失败时丢弃输出。密钥、摘要、签名和共享秘密都按二进制传递。
+`passwd.h` 提供 SHA-256 套件的基础运算。直接使用基础运算时，调用者负责握手、转录消息、记录序号和 nonce 构造、证书链与身份验证。除 GCM 和 TLS 记录的分配接口外，下列函数由调用者提供独立输出缓冲区，成功返回 1，失败返回 0。失败时丢弃输出。密钥、摘要、签名和共享秘密都按二进制传递。
 
 | 用途 | 接口与约定 |
 |---|---|
+| TLS 1.3 记录 | `pas_tls13_keys(&keys,secret)` 从 32 字节流量秘密初始化 `pas_tls13_keys_t`（成功 1）。`pas_tls13_encode(&keys,type,data,len,&size)` 生成带 5 字节头的完整记录，`pas_tls13_decode(&keys,&type,record,len,&size)` 认证、解密并去掉内部类型和填充。两者成功返回需 free 的缓冲区，size 为有效字节数，失败返回 NULL。 |
 | 记录认证加密 | `pas_aes_encode_ex`、`pas_aes_decode_ex` 在 nonce 后、out_len 前增加 aad、alen。`pas_aes_check_ex` 省略 out_len。无附加数据传 NULL、0。TLS 1.3 的 AAD 包括完整的 5 字节密文记录头。 |
 | 摘要和消息认证 | `pas_sha256_raw(data,len,out)`、`pas_hmac_sha256(key,k,data,n,out)` 输出 32 字节。 |
 | TLS 1.2 | `pas_tls12_prf(key,k,label,seed,n,out,len)` 使用 P_SHA256。label 为 NUL 结尾字符串，计算时不含末尾 NUL。 |
@@ -171,6 +225,8 @@ int main(void){
 | ECDHE | 每次握手用 `pas_p256_keygen(priv,pub)` 生成新密钥。私钥为 32 字节大端，公钥为 65 字节未压缩点。`pas_p256_public(priv,pub)` 导出公钥。`pas_p256_ecdh(priv,peer,out)` 检查对端点并输出 32 字节共享秘密。读取网络数据时先检查 peer 长度恰为 65。 |
 | ECDSA | `pas_ecdsa_sha256_sign(priv,data,n,sig,&len)` 需要至少 72 字节签名缓冲区，返回实际 DER 长度。`pas_ecdsa_sha256_verify(pub,data,n,sig,len)` 验证 DER 签名。 |
 | RSA | `pas_rsa_pss_sha256_sign(mod,bytes,e,priv,data,len,sig)` 和 `pas_rsa_pss_sha256_verify(mod,bytes,e,data,len,sig,slen)` 使用 MGF1-SHA256 和 32 字节盐。将 pss 换成 pkcs1 可处理 PKCS#1 v1.5 签名。模数长度 bytes 为 256 至 512 的 4 字节倍数，最高位置 1。模数、私有指数和签名均为 bytes 字节大端，公有指数为 32 位无符号整数。 |
+
+记录接口使用 AES-128-GCM，type 为 unsigned char，取 21（警报）、22（握手）或 23（应用数据）。按 [TLS 1.3 记录格式](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2) 处理。每个方向、握手阶段和应用阶段分别使用独立的流量秘密和状态，序号从 0 开始，成功后自动递增。不得复制状态重用序号或用同一秘密重新初始化。单条明文最多 16384 字节，每把密钥最多处理 2^24 条记录。失败时终止该连接。
 
 签名接口内部对消息做一次 SHA-256。TLS 1.3 的 CertificateVerify 使用 RSA-PSS 或 ECDSA，PKCS#1 v1.5 仅用于证书签名验证。RSA 接口接收已有密钥参数，不解析 PEM 或生成密钥。私钥运算未经独立侧信道审计，RSA 未实现盲化，避免用于生产密钥。
 

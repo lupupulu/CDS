@@ -93,6 +93,17 @@ int pas_hkdf_expand(const unsigned char prk[32],const void *info,size_t n,unsign
 int pas_tls13_expand_label(const unsigned char secret[32],const char *label,const void *ctx,size_t n,unsigned char *out,size_t len);
 int pas_tls13_derive_secret(const unsigned char secret[32],const char *label,const void *messages,size_t n,unsigned char out[32]);
 
+/* TLS 1.3 AES-128-GCM，每个方向和密钥阶段独立初始化，禁止回退序号。
+ * encode/decode 处理含 5 字节头的完整记录，成功递增序号，返回值由调用者
+ * free，失败返回 NULL 并应关闭连接。type 为 21、22 或 23。 */
+typedef struct {
+    unsigned char key[16],iv[12];
+    uint64_t seq;
+}pas_tls13_keys_t;
+int pas_tls13_keys(pas_tls13_keys_t *keys,const unsigned char secret[32]);
+unsigned char *pas_tls13_encode(pas_tls13_keys_t *keys,unsigned char type,const void *data,size_t n,size_t *len);
+unsigned char *pas_tls13_decode(pas_tls13_keys_t *keys,unsigned char *type,const void *data,size_t n,size_t *len);
+
 /* 历史兼容用 AES-128-CBC，无填充、无认证，n 须为 16 的倍数。 */
 int pas_aes128_cbc_encode(const void *data,size_t n,const unsigned char key[16],const unsigned char iv[16],unsigned char *out);
 int pas_aes128_cbc_decode(const void *data,size_t n,const unsigned char key[16],const unsigned char iv[16],unsigned char *out);
@@ -100,6 +111,7 @@ int pas_aes128_cbc_decode(const void *data,size_t n,const unsigned char key[16],
 /* 需要先包含 number.h，并在一个 .c 文件中提供 NUMBER_IMPLEMENTATION。
  * 未包含时不声明也不编译 P-256、ECDH、ECDSA 及 RSA。 */
 #ifdef NUMBER_H
+#define PASSWD_HAS_P256 1
 /* P-256 私钥和共享秘密各 32 字节，公钥为 04 || X || Y。每次握手生成新密钥。 */
 int pas_p256_public(const unsigned char priv[32],unsigned char pub[65]);
 int pas_p256_keygen(unsigned char priv[32],unsigned char pub[65]);
@@ -1578,6 +1590,89 @@ int pas_tls13_expand_label(const unsigned char secret[32],const char *label,cons
 int pas_tls13_derive_secret(const unsigned char secret[32],const char *label,const void *messages,size_t n,unsigned char out[32]){
     unsigned char digest[32];
     return pas_sha256_raw(messages,n,digest)&&pas_tls13_expand_label(secret,label,digest,32,out,32);
+}
+
+static void pas_tls13_nonce(unsigned char nonce[12],const pas_tls13_keys_t *keys){
+    memcpy(nonce,keys->iv,12);
+    for(unsigned i=0;i<8;i++){
+        nonce[11-i]^=(unsigned char)(keys->seq>>(8*i));
+    }
+}
+
+int pas_tls13_keys(pas_tls13_keys_t *keys,const unsigned char secret[32]){
+    if(!keys||!secret||!pas_tls13_expand_label(secret,"key",NULL,0,keys->key,16)||
+        !pas_tls13_expand_label(secret,"iv",NULL,0,keys->iv,12)){
+        pas_log_err("pas_tls13_keys: invalid input or derivation failed\n");
+        return 0;
+    }
+    keys->seq=0;
+    return 1;
+}
+
+unsigned char *pas_tls13_encode(pas_tls13_keys_t *keys,unsigned char type,const void *data,size_t n,size_t *len){
+    if(!keys||keys->seq>=16777216||!len||(!data&&n)||n>16384||
+        (type!=21&&type!=22&&type!=23)||(!n&&type!=23)){
+        pas_log_err("pas_tls13_encode: invalid input or key limit\n");
+        return NULL;
+    }
+    unsigned char nonce[12],*record=malloc(n+22);
+    if(!record){
+        pas_log_err("pas_tls13_encode: allocation failed\n");
+        return NULL;
+    }
+    record[0]=23;
+    record[1]=3;
+    record[2]=3;
+    record[3]=(unsigned char)((n+17)>>8);
+    record[4]=(unsigned char)(n+17);
+    if(n){
+        memcpy(record+5,data,n);
+    }
+    record[5+n]=type;
+    pas_tls13_nonce(nonce,keys);
+    size_t size;
+    unsigned char *cipher=pas_aes_encode_ex(record+5,n+1,keys->key,16,nonce,record,5,&size);
+    if(!cipher){
+        pas_log_err("pas_tls13_encode: encryption failed\n");
+        pas_wipe(record,n+22);
+        free(record);
+        return NULL;
+    }
+    memcpy(record+5,cipher,size);
+    free(cipher);
+    keys->seq++;
+    *len=size+5;
+    return record;
+}
+
+unsigned char *pas_tls13_decode(pas_tls13_keys_t *keys,unsigned char *type,const void *data,size_t n,size_t *len){
+    const unsigned char *p=data;
+    if(!keys||keys->seq>=16777216||!type||!len||!p||n<22||n>16645||
+        p[0]!=23||p[1]!=3||p[2]!=3||p[3]*256u+p[4]!=n-5){
+        pas_log_err("pas_tls13_decode: invalid record or key limit\n");
+        return NULL;
+    }
+    unsigned char nonce[12];
+    pas_tls13_nonce(nonce,keys);
+    size_t size;
+    unsigned char *plain=pas_aes_decode_ex(p+5,n-5,keys->key,16,nonce,p,5,&size);
+    if(!plain){
+        pas_log_err("pas_tls13_decode: authentication failed\n");
+        return NULL;
+    }
+    while(size&&!plain[size-1]){
+        size--;
+    }
+    if(!size||size>16385||plain[size-1]<21||plain[size-1]>23||(size==1&&plain[0]!=23)){
+        pas_log_err("pas_tls13_decode: invalid inner plaintext\n");
+        pas_wipe(plain,n-21);
+        free(plain);
+        return NULL;
+    }
+    keys->seq++;
+    *type=plain[size-1];
+    *len=size-1;
+    return plain;
 }
 
 /* 仅处理完整分组，TLS 的 MAC 和 padding 由记录层负责。 */
